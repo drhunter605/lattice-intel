@@ -20,6 +20,8 @@ Each event also stores its original source identifier, precision, and a small `r
 
 Part 2 records use separate FollowTheMoney-compatible tables (`entities`, `links`, `claims`, `snapshots`, `ach_cases`) under the same dataset split. Every claim carries an Admiralty source and credibility grade, an `independent_group_id`, and a `snapshot_hash`. Snapshot bytes are stored so the SHA-256 can be re-verified on read. Raw snapshot content is never returned in list or Tradecraft payloads.
 
+Part 3 extends the claim schema with ICS 206-01 fields: `src_descriptor`, `summary_statement`, `permanent_url_or_store`, `retained_until` (at least 365 days after `observed_at` for bottom-line findings), `archive_hash`, `bias_note`, and `ai_model_limits` (`model_version`, `confidence`, `fitness`). Any claim tagged as AI/CV-assisted must state those limits. A complete provenance record describes the record; it does not make the claim true.
+
 ## 3. Confidence tiers
 
 | Tier | Rule |
@@ -92,6 +94,18 @@ If a source is skipped, empty, late, or broken:
 - **Tradecraft claims and entities:** demo rows are reseeded if missing on a database made before v0.2. Live rows are not created in v0.2 because no write API exists. They are not pruned automatically.
 - **Secrets:** `FIRMS_MAP_KEY` and other environment values stay in `.env` or the process environment. `.env` is gitignored. Keys are never written to the database, API responses, logs, or briefs.
 - **Exports:** a downloaded Markdown brief contains only public-source material and carries the public-source classification line. Synthetic demo briefs say so.
+
+## 10b. Part 3 handling additions
+
+- **Hard gaps stay visible.** Only the built-in snapshot SHA-256 path is wired in the Part 3 register. CourtListener, LegiScan, eCFR, ransomware.live, CISA KEV, NVD, USACE LPMS, USGS WDFN, Comtrade/Census, FCC ULS, USPTO, MEDINT, grid/hydro, and forensic pipelines are stubs or reference-only. A stub returns `available: false`, `records: []`.
+- **No substitute telemetry.** Paid CAI hooks remain empty. No ad-tech location, stealer dump, credit graph, or bill-of-lading data is collected, purchased, or simulated.
+- **Private layer isolation.** Friendly tracks or other user-supplied layers are CSV/GeoJSON under `data/private/` (gitignored), limited to 5 MB, refused if outside that directory, and refused if they carry classified-weapon-spec markers. They never enter public events, alerts, or feeds. Classified weapon specifications are never accepted.
+- **Entity resolution is non-destructive.** Matches store `match_prob`; clusters store reversible IDs and membership. Rows in `entities` are never merged or rewritten. Splink priors are judgment values, not calibrated probabilities.
+- **AIS anomalies split denied vs injected.** Dropout is missing data. Tight loops, teleportation/impossible speed, and displacement are tagged injected. Regional GNSS interference (gpsjam state or SWPC Kp storm) downgrades the result to `interference_affected`. High-priority review needs injected motion outside interference, plus unmatched SAR, plus a sanctions hit. Spoofing is an early lead, not standalone proof; the Kpler 36.3% figure is cited from the spec and not independently verified.
+- **Query OPSEC.** Sensitive target lookups are blocked before any network call unless `LATTICE_TARGET_PROXY` is set. Cache keys are HMAC-SHA256 hashes and do not store raw query URLs. Cookies, tokens, and auth headers are stripped from ArchiveBox/SingleFile exports before sharing.
+- **Ops visibility.** Schema drift and HTTP 429s are quarantined and shown in Hub ops. `fetched_at` and `raw_observed_at` are logged separately with lag seconds. Snapshot retention is capped by `SNAPSHOT_RETENTION_DAYS` and pruned manually with `prune_snapshots()`; no automatic deletion runs on read.
+- **Analyst loop.** Ambiguous multi-source conflicts go to a human ACH queue. Feedback is explicit (`useful`, `false_positive`, `gap`) with an optional note. The app never auto-asserts intent.
+- **C2PA and forensics.** `c2patool`, OCR, ASR, EXIF, perceptual hashing/reverse image search, and deepfake checks are stub slots. If enabled later, validate Trust List + CRL/OCSP + full cert chain (Interim Trust List frozen 2026-01-01); self-signed manifests can be forged. C2PA is provenance, not proof of truth.
 
 ## 11. Analyst use
 

@@ -11,6 +11,7 @@ from .db import (
     delete_dataset,
     get_event_rows,
     get_meta,
+    has_part3,
     has_tradecraft,
     init_db,
     insert_alerts,
@@ -155,7 +156,7 @@ def seed_demo_if_needed(force: bool = False) -> bool:
     now = utcnow()
     seeded_at = get_meta("demo_seeded_at")
     existing = list_events("demo", since_hours=48, now=now)
-    if not force and seeded_at and existing and has_tradecraft("demo"):
+    if not force and seeded_at and existing and has_tradecraft("demo") and has_part3("demo"):
         age = (now - from_iso(seeded_at)).total_seconds()
         if age < DEMO_REFRESH_SECONDS:
             return False

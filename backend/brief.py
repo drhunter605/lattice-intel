@@ -5,7 +5,15 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from .config import SOURCE_CATALOG
 from .normalize import from_iso, humanize_age, utcnow
+
+WIRED_RUN_IDS = {item["id"] for item in SOURCE_CATALOG if item.get("status") == "wired"}
+PART3_VERTICAL_SOURCES = {
+    "usace_lpms", "usgs_wdfn", "un_comtrade", "un_comtrade_demo", "comtrade", "census_trade",
+    "ransomware_live", "cisa_kev", "nvd_cve", "ioda_demo", "courtlistener", "ecfr", "legiscan",
+    "fcc_uls", "uspto_odp",
+}
 
 
 def _short_time(value: str) -> str:
@@ -28,7 +36,12 @@ def build_brief(overview: dict[str, Any]) -> dict[str, Any]:
     multi = overview["alerts"]
     signals = overview["signals"]
     events = overview["events"]
-    runs = overview["runs"]
+    # Brief health covers the wired event feeds only. Part 3 vertical ingest rows
+    # stay in the Hub ops panel and must not inflate the one-page brief.
+    runs = [
+        run for run in overview["runs"]
+        if run["source"] in WIRED_RUN_IDS or run["source"] not in PART3_VERTICAL_SOURCES
+    ]
     gaps = overview["data_gaps"]
     dateslug = now.strftime("%Y-%m-%d")
     date_label = now.strftime("%d %b %Y").upper()

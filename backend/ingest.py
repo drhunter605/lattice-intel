@@ -32,6 +32,7 @@ from .db import (
     upsert_events,
 )
 from .normalize import from_iso, to_iso, utcnow
+from .ops import record_connector_ops
 from .scoring import build_alerts_from_events
 from .seed import seed_demo_if_needed
 
@@ -43,7 +44,7 @@ CONNECTORS: list[tuple[str, Callable[[httpx.Client, datetime], ConnectorResult]]
     ("swpc_kp", fetch_swpc_kp),
 ]
 
-USER_AGENT = "LATTICE-OSINT/0.1 (public-data research prototype)"
+USER_AGENT = "LATTICE-OSINT/0.3 (public-data research prototype)"
 
 
 def _rebuild_alerts(dataset: str, now: datetime) -> list[dict[str, Any]]:
@@ -76,6 +77,7 @@ def run_live_ingest() -> dict[str, Any]:
             stored = 0
             if result.status == "ok" and result.events:
                 stored = upsert_events("live", result.events, now)
+            raw_observed_at: datetime | None = None
             if source == "swpc_kp" and result.status == "ok" and result.data:
                 kp_observed = now
                 if result.data.get("observed_at"):
@@ -83,6 +85,7 @@ def run_live_ingest() -> dict[str, Any]:
                         kp_observed = from_iso(result.data["observed_at"])
                     except (TypeError, ValueError):
                         kp_observed = now
+                raw_observed_at = kp_observed
                 set_environment_state(
                     "live",
                     "kp",
@@ -90,7 +93,13 @@ def run_live_ingest() -> dict[str, Any]:
                     result.data,
                     source=source,
                     message=result.message,
+                    fetched_at=finished,
                 )
+            elif result.events:
+                try:
+                    raw_observed_at = max(from_iso(event.observed_at) for event in result.events)
+                except (TypeError, ValueError):
+                    raw_observed_at = None
             add_ingest_run(
                 dataset="live",
                 source=source,
@@ -100,6 +109,17 @@ def run_live_ingest() -> dict[str, Any]:
                 fetched=result.fetched,
                 stored=stored,
                 message=result.message,
+                fetched_at=finished,
+                raw_observed_at=raw_observed_at,
+            )
+            record_connector_ops(
+                "live",
+                source,
+                status=result.status,
+                message=result.message,
+                data=result.data,
+                raw_timestamp=to_iso(raw_observed_at) if raw_observed_at else None,
+                fetched_at=finished,
             )
             results.append(
                 {

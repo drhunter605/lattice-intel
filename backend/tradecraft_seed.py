@@ -22,6 +22,7 @@ from .db import (
 )
 from .models import ClaimRecord, EntityRecord, LinkRecord, SnapshotRecord
 from .normalize import to_iso
+from .part3_seed import seed_demo_part3
 
 DEMO_SYNTHETIC_NOTE = "SYNTHETIC DEMO RECORD — not real intelligence."
 
@@ -127,6 +128,23 @@ def _build_tradecraft(now: datetime) -> dict[str, Any]:
     def hash_of(title: str) -> str:
         return snap_by_title[title].snapshot_hash
 
+    def prov(
+        snapshot_title: str,
+        descriptor: str,
+        summary: str,
+        bias_note: str,
+        ai_limits: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "src_descriptor": f"Synthetic exercise record — {descriptor}. Not a real source.",
+            "summary_statement": summary,
+            "permanent_url_or_store": f"lattice://snapshots/{hash_of(snapshot_title)}",
+            "retained_until": now + timedelta(days=400),
+            "archive_hash": hash_of(snapshot_title),
+            "bias_note": bias_note,
+            "ai_model_limits": ai_limits or {},
+        }
+
     entities = [
         EntityRecord(
             entity_id="vessel:demo-sable",
@@ -227,6 +245,12 @@ def _build_tradecraft(now: datetime) -> dict[str, Any]:
             observed_at=ago(185),
             source_label="Synthetic AIS baseline",
             url="https://example.test/synthetic/ais-gap",
+            **prov(
+                "Synthetic AIS gap record",
+                "AIS baseline",
+                "AIS gap of 6 h begins inside the marked cable corridor area.",
+                "Synthetic baseline; a gap can be coverage dropout, so it does not prove deception.",
+            ),
         ),
         ClaimRecord(
             claim_id="clm-demo-02",
@@ -241,6 +265,12 @@ def _build_tradecraft(now: datetime) -> dict[str, Any]:
             observed_at=ago(165),
             source_label="Synthetic wire (syndicated)",
             url="https://example.test/synthetic/wire-copy",
+            **prov(
+                "Synthetic syndicated wire copy",
+                "syndicated wire copy",
+                "Wire copy repeats the AIS gap report without new vessel data.",
+                "Syndicated copy shares an independent group with claim 01 and counts once.",
+            ),
         ),
         ClaimRecord(
             claim_id="clm-demo-03",
@@ -251,10 +281,21 @@ def _build_tradecraft(now: datetime) -> dict[str, Any]:
             independent_group_id="grp-sar",
             snapshot_hash=hash_of("Synthetic SAR detection record"),
             ach_scores={"H1": "consistent", "H2": "inconsistent", "H3": "consistent"},
-            tags=["sar_detection", "cable_proximity"],
+            tags=["sar_detection", "cable_proximity", "unmatched_sar", "ai_assisted"],
             observed_at=ago(150),
             source_label="Synthetic SAR detection",
             url="https://example.test/synthetic/sar-detection",
+            **prov(
+                "Synthetic SAR detection record",
+                "SAR detection with a vessel-matching classifier",
+                "SAR detection matches the vessel during the AIS gap, 14 km from the marked cable corridor.",
+                "SAR can confuse vessels, decoys, and sea clutter; the vessel match is probabilistic, not identification.",
+                {
+                    "model_version": "synthetic-sar-matcher-v0 (demo)",
+                    "confidence": "0.62 similarity score in this exercise",
+                    "fitness": "Illustrative only; not fit for real tasking or targeting.",
+                },
+            ),
         ),
         ClaimRecord(
             claim_id="clm-demo-04",
@@ -269,6 +310,12 @@ def _build_tradecraft(now: datetime) -> dict[str, Any]:
             observed_at=ago(135),
             source_label="Synthetic GFW-style behavior record",
             url="https://example.test/synthetic/loitering-sts",
+            **prov(
+                "Synthetic loitering / STS record",
+                "GFW-style vessel behavior record",
+                "Loitering and a possible ship-to-ship transfer pattern for 95 min near the corridor.",
+                "Loitering also matches fishing, waiting, or engine repair; intent is unproven.",
+            ),
         ),
         ClaimRecord(
             claim_id="clm-demo-05",
@@ -283,6 +330,12 @@ def _build_tradecraft(now: datetime) -> dict[str, Any]:
             observed_at=ago(110),
             source_label="Synthetic sanctions screen",
             url="https://example.test/synthetic/sanctions-match",
+            **prov(
+                "Synthetic sanctions screening record",
+                "sanctions screening record (not OFAC or OpenSanctions)",
+                "Registered owner matches a synthetic exercise listing.",
+                "Exercise listing only; not a real designation and not a legal finding.",
+            ),
         ),
         ClaimRecord(
             claim_id="clm-demo-06",
@@ -297,6 +350,12 @@ def _build_tradecraft(now: datetime) -> dict[str, Any]:
             observed_at=ago(420),
             source_label="Synthetic registry history",
             url="https://example.test/synthetic/registry-history",
+            **prov(
+                "Synthetic registry extract",
+                "registry history extract",
+                "Registry history shows no owner or name change in the 18 months before the gap.",
+                "Registry updates lag and re-flagging can hide changes; absence of a change is not proof.",
+            ),
         ),
     ]
 
@@ -353,4 +412,7 @@ def seed_demo_tradecraft(now: datetime) -> None:
         fetched=1,
         stored=0,
         message="Synthetic demo Kp — not a live SWPC value.",
+        fetched_at=now,
+        raw_observed_at=kp_observed,
     )
+    seed_demo_part3(now)

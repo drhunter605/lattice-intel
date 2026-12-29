@@ -136,11 +136,19 @@ class ClaimRecord(BaseModel):
     observed_at: datetime
     source_label: str = ""
     url: str = ""
+    # Part 3 provenance standard (ICS 206-01 style)
+    src_descriptor: str = ""
+    summary_statement: str = ""
+    permanent_url_or_store: str = ""
+    retained_until: datetime | None = None
+    archive_hash: str = ""
+    bias_note: str = ""
+    ai_model_limits: dict[str, Any] = Field(default_factory=dict)
 
-    @field_validator("observed_at")
+    @field_validator("observed_at", "retained_until")
     @classmethod
-    def _claim_observed_utc(cls, value: datetime) -> datetime:
-        return _as_utc(value)
+    def _claim_observed_utc(cls, value: datetime | None) -> datetime | None:
+        return _as_utc(value) if value is not None else None
 
 
 class SnapshotRecord(BaseModel):
@@ -158,3 +166,32 @@ class SnapshotRecord(BaseModel):
     @classmethod
     def _snapshot_captured_utc(cls, value: datetime) -> datetime:
         return _as_utc(value)
+
+
+# ---------------------------------------------------------------------------
+# Part 3: vertical records and analyst loop
+# ---------------------------------------------------------------------------
+
+
+class VerticalItemRecord(BaseModel):
+    source: str
+    external_id: str
+    item_type: str
+    title: str
+    summary: str = ""
+    published_at: datetime | None = None
+    observed_at: datetime
+    url: str = ""
+    body: dict[str, Any] = Field(default_factory=dict)
+    schema_version: str = "v1"
+
+    @field_validator("observed_at", "published_at")
+    @classmethod
+    def _vertical_times_utc(cls, value: datetime | None) -> datetime | None:
+        return _as_utc(value) if value is not None else None
+
+    @field_validator("title")
+    @classmethod
+    def _vertical_title(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        return cleaned[:300] if cleaned else "Untitled vertical record"

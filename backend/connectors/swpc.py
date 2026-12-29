@@ -13,6 +13,7 @@ import httpx
 
 from ..config import KP_STORM_THRESHOLD
 from ..normalize import to_iso, utcnow
+from ..ops import SWPC_SCHEMA_VERSION, check_swpc_schema
 from .base import ConnectorResult
 
 UTC = timezone.utc
@@ -70,15 +71,30 @@ def fetch_swpc_kp(client: httpx.Client, now: datetime | None = None) -> Connecto
         detail = " ".join(response.text.split())[:160]
         return ConnectorResult(
             status="error",
-            message=f"SWPC returned HTTP {response.status_code}: {detail}",
+            message=f"SWPC returned HTTP {response.status_code} (fetch status): {detail}",
+            data={"http_status": response.status_code, "schema_version": SWPC_SCHEMA_VERSION},
         )
     try:
         payload = response.json()
     except ValueError:
-        return ConnectorResult(status="error", message="SWPC returned a non-JSON body.")
+        return ConnectorResult(
+            status="error",
+            message="SWPC returned a non-JSON body.",
+            data={"http_status": response.status_code, "schema_ok": False, "schema_version": SWPC_SCHEMA_VERSION},
+        )
+    schema = check_swpc_schema(payload)
     latest = normalize_swpc_kp(payload, now)
     if latest is None:
-        return ConnectorResult(status="empty", message="SWPC returned no usable Kp rows.")
+        return ConnectorResult(
+            status="empty",
+            message="SWPC returned no usable Kp rows.",
+            data={
+                "http_status": response.status_code,
+                "schema_ok": schema["ok"],
+                "schema_version": schema["schema_version"],
+                "schema_detail": schema["detail"],
+            },
+        )
     kp = float(latest["kp"])
     storm = kp >= KP_STORM_THRESHOLD
     state = (
@@ -98,5 +114,9 @@ def fetch_swpc_kp(client: httpx.Client, now: datetime | None = None) -> Connecto
             "station": latest["station"],
             "threshold": KP_STORM_THRESHOLD,
             "storm": storm,
+            "http_status": response.status_code,
+            "schema_ok": schema["ok"],
+            "schema_version": schema["schema_version"],
+            "schema_detail": schema["detail"],
         },
     )

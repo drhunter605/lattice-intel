@@ -22,6 +22,11 @@
     tradecraftError: null,
     tcEntityId: null,
     tcClaimId: null,
+    hub: null,
+    hubMode: null,
+    hubLoading: false,
+    hubError: null,
+    hubBusy: false,
     layers: { alerts: true, thermal: true, seismic: true, news: true, outage: true, aoi: true, places: true },
     layerPanelOpen: false,
     toastTimer: null,
@@ -1080,6 +1085,355 @@
     }
   }
 
+  // ---------- Part 3 hub ----------
+  function hubChip(text, tone = 'idle') {
+    return `<span class="hub-chip is-${esc(tone)}">${esc(text)}</span>`;
+  }
+
+  function hubTone(status) {
+    if (['triggered', 'fired', 'ok', 'wired', 'complete', 'answered', 'high_priority_review'].includes(status)) return 'acid';
+    if (['downgraded', 'dropout_only', 'partial', 'stub', 'Hooks', 'hooks', 'reference'].includes(status)) return 'amber';
+    if (['no-data', 'clear', 'open'].includes(status)) return 'idle';
+    return 'idle';
+  }
+
+  function hubHash(value) {
+    const text = String(value || '');
+    return text.length > 24 ? `${text.slice(0, 12)}…${text.slice(-8)}` : (text || '—');
+  }
+
+  function hubTime(value) {
+    return value ? esc(fmtDayTime(value)) : '—';
+  }
+
+  function hubValue(value) {
+    if (value === null || value === undefined) return '—';
+    if (Array.isArray(value)) return value.map((item) => hubValue(item)).join(', ');
+    if (typeof value === 'object') return JSON.stringify(value);
+    return String(value);
+  }
+
+  function hubHeroHtml(hub) {
+    const s = hub.summary;
+    const stats = [
+      [s.register_total, 'Register sources'],
+      [s.register_wired, 'Wired (SHA-256)'],
+      [s.hard_gaps, 'Hard-gap adapters'],
+      [s.vertical_items, 'Vertical items'],
+      [`${s.triggers_fired}/${s.triggers_total}`, 'Triggers fired'],
+    ];
+    return `<header class="hub-hero">
+      <div class="hub-hero-main">
+        <span class="eyebrow">PART 3 HUB / ${hub.synthetic ? 'SYNTHETIC DEMO' : 'LIVE — EMPTY WHERE NOT WIRED'}</span>
+        <h1>Missing verticals. <em>Visible gaps.</em></h1>
+        <p>Part 3 adds the remaining domains, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 provenance, and ops plumbing. Paid and classified feeds stay behind stubs: a stub returns no records, and missing data stays an unknown.</p>
+      </div>
+      <div class="hub-hero-stats">${stats.map(([value, label]) => `<div class="hub-stat"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join('')}</div>
+    </header>`;
+  }
+
+  function hubGapsHtml(hub) {
+    const gaps = hub.gaps || [];
+    if (!gaps.length) return '';
+    return `<article class="hub-gapbar"><span class="eyebrow">READ THIS FIRST</span><ul>${gaps.slice(0, 5).map((gap) => `<li>${esc(gap)}</li>`).join('')}</ul></article>`;
+  }
+
+  function hubTriggersHtml(hub) {
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">CROSS-DOMAIN TRIGGERS / PART 1–3</span><h2>What fires, and why?</h2></div><span class="micro">${esc(hub.summary.triggers_fired)} OF ${esc(hub.summary.triggers_total)} ACTIVE</span></div>
+      <div class="hub-trigger-grid">${hub.triggers.map((trigger) => {
+        const tone = trigger.triggered ? 'fired' : hubTone(trigger.status);
+        const extra = trigger.domain === 'deception'
+          ? `<div class="hub-notproof"><b>Not proof</b><span>${esc(trigger.kpler_note || '')}</span></div><div class="hub-mini-row">Interference: gpsjam ${trigger.interference?.gpsjam_active ? 'active' : 'not active'} · SWPC Kp ${esc(trigger.interference?.kp_status || 'unknown')} · denied ${esc(trigger.denied_count ?? '—')} / injected ${esc(trigger.injected_count ?? '—')}</div>`
+          : '';
+        const missing = (trigger.missing || []).length ? `<div class="hub-missing"><b>Missing</b> ${trigger.missing.map((item) => esc(item)).join(' · ')}</div>` : '';
+        const evidence = (trigger.evidence || []).length ? `<div class="hub-evidence"><b>Evidence</b> ${trigger.evidence.slice(0, 8).map((item) => `<span>${esc(item)}</span>`).join('')}</div>` : '';
+        return `<article class="hub-trigger is-${esc(tone)}">
+          <div class="hub-trigger-top"><div><span class="hub-domain">${esc(trigger.domain.replace(/_/g, ' '))}</span><h3>${esc(trigger.name)}</h3></div>${hubChip(trigger.status, tone)}</div>
+          <p>${esc(trigger.message)}</p>
+          <ul class="hub-reasons">${(trigger.reasons || []).map((reason) => `<li>${esc(reason)}</li>`).join('')}</ul>
+          ${missing}${evidence}${extra}
+        </article>`;
+      }).join('')}</div>
+    </article>`;
+  }
+
+  function hubProvenanceHtml(hub) {
+    const prov = hub.provenance;
+    const claims = hub.claims || [];
+    const rows = claims.map((claim, index) => {
+      const row = claim.provenance || {};
+      const ai = claim.ai_model_limits || {};
+      const aiHtml = Object.keys(ai).length
+        ? `<div class="hub-ailimits"><b>AI / CV MODEL LIMITS</b>${Object.entries(ai).map(([key, value]) => `<span><em>${esc(key.replace(/_/g, ' '))}</em> ${esc(hubValue(value))}</span>`).join('')}</div>`
+        : '';
+      const fields = [
+        ['Source descriptor', claim.src_descriptor],
+        ['Summary', claim.summary_statement],
+        ['Permanent store', claim.permanent_url_or_store],
+        ['Retained until', `${claim.retained_until ? fmtDayTime(claim.retained_until) : '—'}${row.retention_days_left != null ? ` · ${row.retention_days_left} d left` : ''}`],
+        ['Archive hash', claim.archive_hash],
+        ['Bias note', claim.bias_note],
+        ['Snapshot hash', claim.snapshot_hash || '—'],
+      ];
+      return `<details class="hub-prov" ${index === 0 ? 'open' : ''}>
+        <summary>
+          <span class="hub-prov-id">${esc(claim.claim_id)}</span>
+          <span class="hub-prov-title"><strong>${esc(claim.statement)}</strong><em>${esc(claim.entity_name || claim.entity_id)} · ${esc(claim.source_label || '')}</em></span>
+          ${hubChip(row.complete ? 'Complete' : 'Incomplete', row.complete ? 'acid' : 'warn')}
+        </summary>
+        <div class="hub-prov-body">
+          <dl class="hub-kv">${fields.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd${label.includes('hash') ? ' class="hub-mono hub-break"' : ''}>${esc(value || '—')}</dd></div>`).join('')}</dl>
+          ${aiHtml}
+          <div class="hub-tagrow">${(claim.tags || []).map((tag) => `<span>${esc(tag)}</span>`).join('')}</div>
+        </div>
+      </details>`;
+    }).join('');
+    return `<article class="hub-card hub-span-7">
+      <div class="hub-card-head"><div><span class="eyebrow">ICS 206-01 PROVENANCE</span><h2>Every claim, every limit</h2></div>${hubChip(`${prov.claims_complete}/${prov.claims_total} COMPLETE`, prov.all_complete ? 'acid' : 'warn')}</div>
+      <p class="hub-note">Retention must be ≥ ${esc(prov.min_retention_days)} days for bottom-line findings. AI/CV limits are required when a classifier tags a claim. ${prov.bottom_line_retention_ok ? 'Bottom-line retention passes.' : 'Bottom-line retention is not met.'}</p>
+      ${rows || '<div class="hub-empty-inline">No claims stored in this dataset. Provenance checks run when claims exist; Demo shows six synthetic claims.</div>'}
+    </article>`;
+  }
+
+  function hubErHtml(hub) {
+    const er = hub.entity_resolution || {};
+    const model = er.model || {};
+    const clusters = er.clusters || [];
+    const clusterHtml = clusters.map((cluster) => `<article class="hub-cluster">
+      <div class="hub-cluster-head"><span class="hub-mono">${esc(cluster.cluster_id)}</span><div>${cluster.hop_flag ? hubChip('HOP FLAGGED', 'amber') : ''}${hubChip(`${Math.round(cluster.max_match_prob * 100)}% MATCH`, cluster.max_match_prob >= 0.85 ? 'acid' : 'amber')}</div></div>
+      <div class="hub-cluster-anchor">Reversible link → ${esc(cluster.entity_id || 'unresolved alias set')}</div>
+      ${cluster.members.map((member) => `<div class="hub-member"><div><strong>${esc(member.name || member.profile_id)}</strong><span>${esc(member.source || '')}${member.dba ? ` · DBA ${esc(member.dba)}` : ''}${member.hop_count ? ` · hop ${esc(member.hop_count)}` : ''}</span></div><div class="hub-member-right"><b>${esc(Math.round((member.match_prob || 0) * 100))}%</b><span>${Object.entries(member.identifiers || {}).map(([key, value]) => `${esc(key)} ${esc(value)}`).join(' · ') || 'name only'}</span></div></div>`).join('')}
+    </article>`).join('');
+    const matches = (er.matches || []).slice(0, 6).map((match) => `<div class="hub-match"><span>${esc(match.profile_a.replace('profile:', ''))} ↔ ${esc(match.profile_b.replace('profile:', ''))}</span><b>${esc(match.match_prob)}</b><em>${esc((match.fields || []).join(' · '))}</em></div>`).join('');
+    return `<article class="hub-card hub-span-5">
+      <div class="hub-card-head"><div><span class="eyebrow">ENTITY RESOLUTION / SPLINK + DUCKDB</span><h2>Reversible clusters</h2></div><button type="button" class="hub-btn" data-hub-run-er ${state.hubBusy ? 'disabled' : ''}>${state.hubBusy ? 'Running…' : 'Re-run ER'}</button></div>
+      <p class="hub-note">${esc(model.note || '')} Model: <span class="hub-mono">${esc(er.matches?.[0]?.model_version || model.default_model_version || '—')}</span>. Link ≥ ${esc(model.link_threshold ?? '—')} · cluster ≥ ${esc(model.match_threshold ?? '—')} · EM default ${model.em_enabled_by_default ? 'on' : 'off'} (needs ≥ ${esc(model.em_min_profiles ?? '—')} profiles).</p>
+      <div class="hub-mini-stats"><div><strong>${esc(er.profile_count ?? 0)}</strong><span>profiles</span></div><div><strong>${esc(er.match_count ?? 0)}</strong><span>candidate matches</span></div><div><strong>${esc(er.cluster_count ?? 0)}</strong><span>clusters</span></div></div>
+      ${clusterHtml || '<div class="hub-empty-inline">No ER profiles stored in this dataset. Live mode stays empty until entities exist or <span class="hub-mono">POST /api/entity-resolution/run?mode=live</span> is run. No aliases are invented.</div>'}
+      ${matches ? `<div class="hub-matches"><span class="eyebrow">TOP MATCH PROBABILITIES</span>${matches}</div>` : ''}
+      <p class="hub-foot">Original entity rows are never merged. Cluster IDs are deterministic hashes of member IDs so a link can be reversed.</p>
+    </article>`;
+  }
+
+  function hubAisHtml(hub) {
+    const ais = hub.ais || {};
+    const gate = hub.deception || {};
+    const anomalies = ais.anomalies || [];
+    const points = (ais.tracks || []).flatMap((track) => track.points || []);
+    const tone = gate.triggered ? 'fired' : hubTone(gate.status);
+    const gpsjam = ais.gpsjam?.value || null;
+    return `<article class="hub-card hub-span-7">
+      <div class="hub-card-head"><div><span class="eyebrow">AIS ANTI-SPOOFING GATE</span><h2>Denied is not injected</h2></div>${hubChip(gate.status || 'unknown', tone)}</div>
+      <p class="hub-note">${esc(gate.message || '')}</p>
+      <div class="hub-mini-stats"><div><strong>${esc(gate.denied_count ?? 0)}</strong><span>denied / dropout</span></div><div><strong>${esc(gate.injected_count ?? 0)}</strong><span>injected motion</span></div><div><strong>${esc(points.length)}</strong><span>track points</span></div></div>
+      <div class="hub-gate-grid">
+        <div class="hub-gate-box"><span class="eyebrow">INTERFERENCE CROSS-CHECK</span><p>gpsjam: <b>${gpsjam ? (gpsjam.active ? 'active' : 'not active') : 'no state stored'}</b> · SWPC Kp: <b>${esc(gate.interference?.kp_status || 'unknown')}</b>${gate.interference?.kp_storm ? ' (storm)' : ''}</p><p class="hub-foot">${esc((gate.reasons || []).slice(0, 2).join(' · '))}</p></div>
+        <div class="hub-gate-box"><span class="eyebrow">WHY IT IS A LEAD, NOT PROOF</span><p>Injected AIS motion outside active interference, plus unmatched SAR and a sanctions hit, triggers high-priority human review only.</p><p class="hub-foot">Unmatched SAR: ${gate.sar_unmatched ? 'present' : 'missing'} · sanctions hit: ${gate.sanctions_hit ? 'present' : 'missing'}${(gate.missing || []).length ? ` · missing: ${esc(gate.missing.join(', '))}` : ''}</p></div>
+      </div>
+      <div class="hub-anomalies">${anomalies.length ? anomalies.map((item) => `<div class="hub-anomaly is-${esc(item.category)}"><span class="hub-anomaly-kind">${esc(item.kind.replace(/_/g, ' '))}</span><span class="hub-anomaly-cat">${esc(item.category)}</span><p>${esc(item.detail)}</p><span class="hub-mono">${esc(item.distance_km ?? '—')} km · ${item.implied_speed_kn != null ? `${esc(item.implied_speed_kn)} kn` : 'n/a'} · ${esc(fmtDayTime(item.to_time))}</span></div>`).join('') : '<div class="hub-empty-inline">No AIS anomalies stored. No live AIS track is polled in v0.3; Demo uses a synthetic track.</div>'}</div>
+      ${points.length ? `<details class="hub-details"><summary>Track points (${points.length})</summary><div class="hub-scroll"><table class="hub-table"><thead><tr><th>#</th><th>Observed</th><th>Lat</th><th>Lon</th><th>Speed kn</th></tr></thead><tbody>${points.map((p) => `<tr><td>${esc(p.point_seq)}</td><td>${hubTime(p.observed_at)}</td><td>${esc(p.lat)}</td><td>${esc(p.lon)}</td><td>${esc(p.speed_kn ?? '—')}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+      <div class="hub-notproof"><b>Kpler sample</b><span>${esc(gate.kpler_note || '')}</span></div>
+    </article>`;
+  }
+
+  function hubQueueHtml(hub) {
+    const queue = hub.analyst_queue || {};
+    const items = queue.items || [];
+    const feedbackButtons = (item) => (queue.feedback_values || ['useful', 'false_positive', 'gap']).map((value) => `<button type="button" class="hub-fb${item.feedback === value ? ' is-selected' : ''}" data-hub-feedback="${esc(value)}" data-hub-item="${esc(item.item_id)}" ${state.hubBusy ? 'disabled' : ''}>${esc(value.replace(/_/g, ' '))}</button>`).join('');
+    const body = items.map((item) => `<article class="hub-queue-item is-${esc(item.status)}">
+      <div class="hub-queue-head"><div><span class="eyebrow">${esc(item.pir_id || 'PIR-01')} · HUMAN ACH QUEUE</span><h3>${esc(item.title)}</h3></div>${hubChip(item.status, hubTone(item.status))}</div>
+      <p class="hub-question">${esc(item.question)}</p>
+      <div class="hub-tagrow">${(item.related_claims || []).map((id) => `<span>${esc(id)}</span>`).join('')}</div>
+      <details class="hub-details"><summary>Evidence (${(item.evidence || []).length} claims)</summary>${(item.evidence || []).map((ev) => `<div class="hub-ev"><strong>${esc(ev.claim_id)} · ${esc(ev.source_label || '')}</strong><span>${esc(ev.statement || '')}</span><em>group ${esc(ev.independent_group_id || '—')} · ${esc((ev.tags || []).join(', '))}</em></div>`).join('')}</details>
+      <label class="hub-note-label" for="hub-note-${esc(item.item_id)}">Analyst note (optional)</label>
+      <input class="hub-note-input" id="hub-note-${esc(item.item_id)}" type="text" maxlength="1000" placeholder="PIR feedback note…" value="${esc(item.feedback_note || '')}" ${state.hubBusy ? 'disabled' : ''}>
+      <div class="hub-fb-row">${feedbackButtons(item)} ${item.feedback ? `<span class="hub-fb-saved">Saved: ${esc(item.feedback.replace(/_/g, ' '))}${item.answered_at ? ` · ${hubTime(item.answered_at)}` : ''}</span>` : ''}</div>
+    </article>`).join('');
+    return `<article class="hub-card hub-span-5">
+      <div class="hub-card-head"><div><span class="eyebrow">ANALYST LOOP / PIR FEEDBACK</span><h2>Ambiguity goes to a human</h2></div>${hubChip(`${queue.open ?? 0} OPEN`, (queue.open ?? 0) ? 'amber' : 'idle')}</div>
+      <p class="hub-note">${esc(queue.rule || '')}</p>
+      ${body || '<div class="hub-empty-inline">No queue items. Live mode routes ambiguous multi-source conflicts here once claims exist. The app never auto-asserts intent.</div>'}
+    </article>`;
+  }
+
+  function hubVerticalHtml(hub) {
+    const vertical = hub.vertical_items || {};
+    const groups = vertical.groups || [];
+    const groupHtml = groups.map((group, index) => `<details class="hub-vgroup" ${index < 2 ? 'open' : ''}>
+      <summary><span><strong>${esc(group.source_name)}</strong><em>${esc(group.source)} · ${esc(group.register_status)}</em></span>${hubChip(`${group.count} ITEM${group.count === 1 ? '' : 'S'}`, 'idle')}</summary>
+      ${group.items.map((item) => `<article class="hub-vitem">
+        <div class="hub-vitem-head"><h3>${esc(item.title)}</h3><span class="hub-mono">${esc(item.item_type)} · ${esc(fmtDayTime(item.published_at || item.observed_at))}</span></div>
+        <p>${esc(item.summary)}</p>
+        <div class="hub-vbody">${Object.entries(item.body || {}).filter(([key]) => !['synthetic', 'demo'].includes(key)).map(([key, value]) => `<span><em>${esc(key.replace(/_/g, ' '))}</em> ${esc(hubValue(value))}</span>`).join('')}</div>
+      </article>`).join('')}
+    </details>`).join('');
+    return `<article class="hub-card hub-span-7">
+      <div class="hub-card-head"><div><span class="eyebrow">MISSING OPEN-SOURCE VERTICALS</span><h2>${hub.synthetic ? 'Synthetic samples, labelled' : 'No live vertical records'}</h2></div><span class="micro">${esc(vertical.total ?? 0)} ITEMS · ${esc(vertical.source_count ?? 0)} SOURCES</span></div>
+      <p class="hub-note">${esc(vertical.label_note || '')}</p>
+      ${groupHtml || '<div class="hub-empty-inline">No vertical items in live mode. SOCMINT, legal, MEDINT, economic/grid/hydro/trade, and forensic adapters are stubs or reference-only in v0.3. Nothing is mocked as live telemetry.</div>'}
+    </article>`;
+  }
+
+  function hubHardGapsHtml(hub) {
+    const adapters = hub.hard_gaps || [];
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">HARD GAPS → LEGAL PROXIES</span><h2>Stubs return no records</h2></div>${hubChip(`${adapters.length} ADAPTERS`, 'amber')}</div>
+      <p class="hub-note">Paid, restricted, or unavailable collection is marked below. Open proxies are the only allowed substitutes; paid CAI hooks stay empty.</p>
+      <div class="hub-adapter-list">${adapters.map((adapter) => `<article class="hub-adapter">
+        <div class="hub-adapter-head"><div><h3>${esc(adapter.name)}</h3><span class="hub-mono">${esc(adapter.adapter_id)} · ${esc(adapter.availability)}</span></div>${hubChip('STUB · 0 RECORDS', 'amber')}</div>
+        <p>${esc(adapter.reason)}</p>
+        ${(adapter.open_proxies || []).length ? `<div class="hub-proxy-row">${adapter.open_proxies.map((proxy) => `<span class="hub-proxy"><b>${esc(proxy.name)}</b>${esc(proxy.status)}</span>`).join('')}</div>` : ''}
+        ${Object.keys(adapter.schema_hooks || {}).length ? `<div class="hub-hooks">${Object.entries(adapter.schema_hooks).map(([key, value]) => `<span><b>${esc(key.replace(/_/g, ' '))}</b> empty · ${esc(value.note || '')}</span>`).join('')}</div>` : ''}
+        ${adapter.isolation ? `<p class="hub-foot">${esc(adapter.isolation)}</p>` : ''}
+        <div class="hub-schema">Schema: ${esc((adapter.schema_fields || []).join(' · '))}</div>
+      </article>`).join('')}</div>
+    </article>`;
+  }
+
+  function hubStubsHtml(hub) {
+    const stubs = hub.connector_stubs || [];
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">SOCMINT / CAPTURE CONNECTOR STUBS</span><h2>TOS-compliant by default</h2></div><span class="micro">${esc(stubs.length)} STUBS · NONE POLLED</span></div>
+      <p class="hub-note">Reddit Data API is skipped for new builds. Platform stubs are disabled; ArchiveBox is an optional external capture slot. No request is made from this app.</p>
+      <div class="hub-stub-list">${stubs.map((stub) => `<div class="hub-stub"><div><strong>${esc(stub.name)}</strong><span>${esc(stub.kind.replace(/_/g, ' '))}${(stub.required_env || []).length ? ` · env: ${esc(stub.required_env.join(', '))}` : ''}</span></div>${hubChip(stub.result?.status || 'stub', 'amber')}</div>`).join('')}</div>
+      <details class="hub-details"><summary>Stub messages</summary>${stubs.map((stub) => `<p class="hub-stub-msg"><b>${esc(stub.name)}</b> ${esc(stub.result?.message || '')}</p>`).join('')}</details>
+      <div class="hub-private"><b>Private layer</b><span>${esc(hub.private_layer?.rule || '')}</span></div>
+    </article>`;
+  }
+
+  function hubOpsHtml(hub) {
+    const ops = hub.ops || {};
+    const timestamps = ops.timestamps || [];
+    const quarantine = ops.quarantine || [];
+    const cache = ops.cache || {};
+    const storage = ops.storage || {};
+    const opsec = ops.query_opsec || {};
+    const tsRows = timestamps.map((row) => `<tr><td>${esc(row.source)}</td><td>${hubChip(row.status, row.status === 'ok' ? 'acid' : 'amber')}</td><td>${row.raw_observed_at ? esc(fmtDayTime(row.raw_observed_at)) : '—'}</td><td>${row.fetched_at ? esc(fmtDayTime(row.fetched_at)) : '—'}</td><td>${row.lag_seconds != null ? `${esc(row.lag_seconds)} s` : '—'}</td></tr>`).join('');
+    const qHtml = quarantine.length ? quarantine.map((item) => `<div class="hub-quarantine"><b>${esc(item.source)}</b>${hubChip(item.kind, 'amber')}<span>${esc(item.detail)}</span></div>`).join('') : '<div class="hub-empty-inline">No quarantined events (schema drift or HTTP 429).</div>';
+    return `<article class="hub-card hub-span-7">
+      <div class="hub-card-head"><div><span class="eyebrow">OPS, DRIFT &amp; STORAGE</span><h2>Quiet failure is visible</h2></div>${hubChip(`${quarantine.length} QUARANTINED`, quarantine.length ? 'amber' : 'idle')}</div>
+      <div class="hub-ops-grid">
+        <div class="hub-ops-box"><span class="eyebrow">RAW OBSERVED vs FETCHED</span><p class="hub-foot">Schema versions are checked on ingest. Quarantine records schema drift and 429 rate limits instead of dropping them silently.</p><div class="hub-scroll"><table class="hub-table"><thead><tr><th>Source</th><th>Status</th><th>Raw observed</th><th>Fetched</th><th>Lag</th></tr></thead><tbody>${tsRows || '<tr><td colspan="5">No ingest timestamps stored in this dataset.</td></tr>'}</tbody></table></div></div>
+        <div class="hub-ops-box"><span class="eyebrow">QUARANTINE QUEUE</span>${qHtml}</div>
+        <div class="hub-ops-box"><span class="eyebrow">CACHE &amp; LOW-QUOTA APIS</span><p>Rows <b>${esc(cache.rows ?? 0)}</b> · fresh <b>${esc(cache.fresh ?? 0)}</b> · bytes <b>${esc(cache.bytes ?? 0)}</b> · sensitive <b>${esc(cache.sensitive ?? 0)}</b></p><p class="hub-foot">${esc(cache.dedupe_note || '')} Default TTL ${esc(cache.default_ttl_seconds ?? '—')} s. CourtListener and NVD need this cache before any call.</p></div>
+        <div class="hub-ops-box"><span class="eyebrow">STORAGE &amp; RETENTION CAPS</span><p>Snapshots <b>${esc(storage.snapshots_count ?? 0)}</b> · bytes <b>${esc(storage.snapshots_bytes ?? 0)}</b> · retention <b>${esc(storage.snapshot_retention_days ?? '—')} d</b> · prunable <b>${esc(storage.snapshots_prunable ?? 0)}</b></p><p class="hub-foot">${esc(storage.separation || '')}</p></div>
+        <div class="hub-ops-box"><span class="eyebrow">QUERY OPSEC</span><p>${hubChip(opsec.allowed ? 'OPT-IN PROXY SET' : 'SENSITIVE LOOKUP BLOCKED', opsec.allowed ? 'acid' : 'amber')}</p><p class="hub-foot">${esc(opsec.message || '')}</p><p class="hub-foot">${esc(opsec.cache_key || '')}. ${esc(opsec.export_rule || '')}</p></div>
+      </div>
+    </article>`;
+  }
+
+  function hubTimelineHtml(hub) {
+    const timeline = hub.timeline || [];
+    return `<article class="hub-card hub-span-5">
+      <div class="hub-card-head"><div><span class="eyebrow">REGULATORY PRE-SIGNAL TIMELINE</span><h2>Appended to the entity</h2></div><span class="micro">${esc(timeline.length)} ENTRIES</span></div>
+      ${timeline.length ? `<div class="hub-timeline">${timeline.map((entry) => `<div class="hub-tl-item"><span class="hub-tl-date">${esc(entry.event_date)}</span><div><strong>${esc(entry.title)}</strong><em>${esc(entry.entity_id)} · ${esc(entry.source)}</em></div></div>`).join('')}</div>` : '<div class="hub-empty-inline">No entity timeline entries. CourtListener, eCFR, and LegiScan records append here when they touch a tracked LEI/CIK entity.</div>'}
+      <p class="hub-foot">A docket, rule, or bill is a pre-signal, not an outcome. Timeline entries are idempotent and stay separate from claims.</p>
+    </article>`;
+  }
+
+  function hubRegisterHtml(hub) {
+    const register = hub.register || {};
+    const sources = register.sources || [];
+    const statusChips = Object.entries(register.by_status || {}).map(([status, count]) => hubChip(`${count} ${status}`, hubTone(status))).join(' ');
+    const modules = Object.entries(register.by_module || {}).map(([module, counts]) => `<div class="hub-mod"><strong>${esc(module)}</strong><span>${Object.entries(counts).map(([status, count]) => `${esc(count)} ${esc(status)}`).join(' · ')}</span></div>`).join('');
+    const rows = sources.map((source) => `<tr><td>${esc(source.module)}</td><td><strong>${esc(source.name)}</strong></td><td>${hubChip(source.status, hubTone(source.status))}</td><td>${esc(source.access)}</td><td>${esc(source.license)}</td><td>${esc(source.note)}</td></tr>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">PART 3 SOURCE REGISTER</span><h2>${esc(register.total ?? 0)} sources, ${esc(register.by_status?.wired ?? 0)} wired</h2></div><div class="hub-chip-row">${statusChips}</div></div>
+      <p class="hub-note">${esc(register.wired_note || '')}</p>
+      <div class="hub-mod-grid">${modules}</div>
+      <details class="hub-details"><summary>Full register table (${sources.length})</summary><div class="hub-scroll"><table class="hub-table"><thead><tr><th>Module</th><th>Source</th><th>Status</th><th>Access</th><th>License</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table></div></details>
+    </article>`;
+  }
+
+  function renderHub() {
+    const host = $('#hub-inner');
+    if (!host) return;
+    const hub = state.hub && state.hub.mode === state.mode ? state.hub : null;
+    if (!hub) {
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 3 HUB</span><h2>${state.hubError ? 'Hub request failed.' : 'Loading Part 3 hub…'}</h2><p>${esc(state.hubError || 'Reading verticals, ER clusters, AIS gate, triggers, analyst queue, and ops state.')}</p>${state.hubError ? `<button type="button" class="hub-btn" data-hub-retry>Retry</button> <button type="button" class="hub-btn" data-hub-demo>Open Demo</button>` : ''}</article>`;
+      return;
+    }
+    host.innerHTML = `${hubHeroHtml(hub)}${hubGapsHtml(hub)}<div class="hub-grid">
+      ${hubTriggersHtml(hub)}
+      ${hubProvenanceHtml(hub)}
+      ${hubErHtml(hub)}
+      ${hubAisHtml(hub)}
+      ${hubQueueHtml(hub)}
+      ${hubVerticalHtml(hub)}
+      ${hubHardGapsHtml(hub)}
+      ${hubStubsHtml(hub)}
+      ${hubOpsHtml(hub)}
+      ${hubTimelineHtml(hub)}
+      ${hubRegisterHtml(hub)}
+    </div>`;
+  }
+
+  async function loadHub(force = false) {
+    const mode = state.mode;
+    if (!force && state.hub && state.hubMode === mode) {
+      if (state.view === 'hub') renderHub();
+      return;
+    }
+    state.hubLoading = true;
+    state.hubError = null;
+    state.hubMode = mode;
+    if (state.view === 'hub') renderHub();
+    try {
+      const doc = await fetchJSON(`/api/hub?mode=${mode}`);
+      if (state.mode !== mode) return;
+      state.hub = doc;
+      state.hubMode = mode;
+    } catch (error) {
+      if (state.mode !== mode) return;
+      state.hubError = error.message || 'Request failed';
+      state.hub = null;
+    } finally {
+      if (state.mode === mode) {
+        state.hubLoading = false;
+        if (state.view === 'hub') renderHub();
+      }
+    }
+  }
+
+  async function sendHubFeedback(itemId, feedback) {
+    if (state.hubBusy) return;
+    const noteEl = document.getElementById(`hub-note-${itemId}`);
+    const note = noteEl ? noteEl.value.trim() : '';
+    state.hubBusy = true;
+    renderHub();
+    try {
+      await fetchJSON(`/api/analyst/queue/${encodeURIComponent(itemId)}/feedback?mode=${state.mode}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ feedback, note }),
+      });
+      showToast(`Analyst feedback saved: ${feedback.replace(/_/g, ' ')}.`, 'success', 4500);
+      await loadHub(true);
+    } catch (error) {
+      showToast(`Feedback failed: ${error.message}`, 'error', 6500);
+    } finally {
+      state.hubBusy = false;
+      if (state.view === 'hub') renderHub();
+    }
+  }
+
+  async function runHubEr() {
+    if (state.hubBusy) return;
+    state.hubBusy = true;
+    renderHub();
+    try {
+      const result = await fetchJSON(`/api/entity-resolution/run?mode=${state.mode}`, { method: 'POST' });
+      showToast(`Entity resolution: ${result.cluster_count ?? 0} cluster(s), ${result.profiles ?? 0} profile(s) · ${result.engine || 'unknown'} · ${result.model_version || ''}`, 'success', 6500);
+      await loadHub(true);
+    } catch (error) {
+      showToast(`Entity resolution failed: ${error.message}`, 'error', 6500);
+    } finally {
+      state.hubBusy = false;
+      if (state.view === 'hub') renderHub();
+    }
+  }
+
   // ---------- method & sources ----------
   function sourceStatus(source, mode) {
     if (source.status === 'reference') return { text: 'Reference', cls: 'reference' };
@@ -1110,9 +1464,9 @@
 
     host.innerHTML = `
       <header class="method-hero">
-        <span class="eyebrow">METHOD &amp; SOURCES / V0.2</span>
+        <span class="eyebrow">METHOD &amp; SOURCES / V0.3</span>
         <h1>One PIR. One schema. <em>Two tiers.</em></h1>
-        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter.</p>
+        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter. The Part 3 Hub adds vertical source stubs, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, and ops plumbing.</p>
       </header>
       <div class="method-grid">
         <article class="method-card full">
@@ -1370,6 +1724,7 @@
     renderMethod();
     if (state.view === 'brief' && state.brief && state.brief.mode === state.mode) renderBrief();
     if (state.view === 'tradecraft' && state.tradecraft && state.tradecraft.mode === state.mode) renderTradecraft();
+    if (state.view === 'hub' && state.hub && state.hub.mode === state.mode) renderHub();
   }
 
   function applyOverview(data, keepSelection = false) {
@@ -1448,6 +1803,10 @@
     state.tradecraftError = null;
     state.tcEntityId = null;
     state.tcClaimId = null;
+    state.hub = null;
+    state.hubMode = null;
+    state.hubError = null;
+    state.hubBusy = false;
     setLayerPanel(false);
     closeDetailRail();
     updateModeUI();
@@ -1455,6 +1814,7 @@
       await loadOverview(false);
       if (state.view === 'brief') await loadBrief(true);
       if (state.view === 'tradecraft') await loadTradecraft(true);
+      if (state.view === 'hub') await loadHub(true);
     } catch (error) {
       state.mode = previous;
       state.selectedId = null;
@@ -1462,6 +1822,7 @@
       showToast(`Could not switch dataset: ${error.message}`, 'error', 7000);
       try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
       if (state.view === 'tradecraft') loadTradecraft(true);
+      if (state.view === 'hub') loadHub(true);
     }
   }
 
@@ -1478,6 +1839,10 @@
     state.tradecraftError = null;
     state.tcEntityId = null;
     state.tcClaimId = null;
+    state.hub = null;
+    state.hubMode = null;
+    state.hubError = null;
+    state.hubBusy = false;
     state.mode = 'live';
     setLayerPanel(false);
     closeDetailRail();
@@ -1498,6 +1863,7 @@
       );
       if (state.view === 'brief') loadBrief(true);
       if (state.view === 'tradecraft') loadTradecraft(true);
+      if (state.view === 'hub') loadHub(true);
     } catch (error) {
       state.mode = previousMode;
       state.selectedId = null;
@@ -1505,6 +1871,7 @@
       showToast(`Live collection failed: ${error.message}. Showing the ${previousMode} dataset.`, 'error', 8500);
       try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
       if (state.view === 'tradecraft') loadTradecraft(true);
+      if (state.view === 'hub') loadHub(true);
     } finally {
       state.collectRunning = false;
       workspace.classList.remove('is-busy');
@@ -1513,7 +1880,7 @@
   }
 
   function setView(view) {
-    if (!['cop', 'brief', 'tradecraft', 'method'].includes(view)) return;
+    if (!['cop', 'brief', 'tradecraft', 'hub', 'method'].includes(view)) return;
     state.view = view;
     $$('.view').forEach((section) => section.classList.toggle('is-active', section.id === `view-${view}`));
     $$('.nav-item').forEach((button) => {
@@ -1530,6 +1897,10 @@
       closeDetailRail();
       if (state.tradecraft && state.tradecraft.mode === state.mode) renderTradecraft();
       loadTradecraft();
+    } else if (view === 'hub') {
+      closeDetailRail();
+      if (state.hub && state.hub.mode === state.mode) renderHub();
+      loadHub();
     } else if (view === 'method') {
       renderMethod();
     } else if (view === 'cop' && map) {
@@ -1600,6 +1971,17 @@
       }
     });
 
+    $('#hub-inner')?.addEventListener('click', (event) => {
+      const retry = event.target.closest('[data-hub-retry]');
+      if (retry) { loadHub(true); return; }
+      const demo = event.target.closest('[data-hub-demo]');
+      if (demo) { setMode('demo'); return; }
+      const runEr = event.target.closest('[data-hub-run-er]');
+      if (runEr) { runHubEr(); return; }
+      const feedback = event.target.closest('[data-hub-feedback]');
+      if (feedback) { sendHubFeedback(feedback.dataset.hubItem, feedback.dataset.hubFeedback); }
+    });
+
     $('#layers-btn')?.addEventListener('click', () => setLayerPanel(!state.layerPanelOpen));
     $('#layer-panel')?.addEventListener('click', (event) => {
       if (event.target.closest('[data-action="close-layers"]')) setLayerPanel(false);
@@ -1649,6 +2031,8 @@
     try {
       await loadOverview(false);
       if (state.view === 'brief') await loadBrief();
+      if (state.view === 'tradecraft') await loadTradecraft();
+      if (state.view === 'hub') await loadHub();
     } catch (error) {
       renderFatal(error);
       showToast(`Could not load overview: ${error.message}`, 'error', 8000);

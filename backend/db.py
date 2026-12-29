@@ -10,7 +10,14 @@ from datetime import datetime, timedelta
 from typing import Any, Iterable
 
 from .config import DB_PATH, SOURCE_BY_ID, source_name
-from .models import ClaimRecord, EntityRecord, LinkRecord, NormalizedEvent, SnapshotRecord
+from .models import (
+    ClaimRecord,
+    EntityRecord,
+    LinkRecord,
+    NormalizedEvent,
+    SnapshotRecord,
+    VerticalItemRecord,
+)
 from .normalize import freshness_seconds, from_iso, to_iso, utcnow
 
 
@@ -21,6 +28,13 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
+    existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    for name, ddl in columns.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
 
 def init_db() -> None:
@@ -87,7 +101,9 @@ def init_db() -> None:
                 fetched INTEGER NOT NULL DEFAULT 0,
                 stored INTEGER NOT NULL DEFAULT 0,
                 duration_ms INTEGER NOT NULL DEFAULT 0,
-                message TEXT NOT NULL DEFAULT ''
+                message TEXT NOT NULL DEFAULT '',
+                fetched_at TEXT,
+                raw_observed_at TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_runs_dataset
                 ON ingest_runs (dataset, id DESC);
@@ -149,6 +165,13 @@ def init_db() -> None:
                 observed_at TEXT NOT NULL,
                 source_label TEXT NOT NULL DEFAULT '',
                 url TEXT NOT NULL DEFAULT '',
+                src_descriptor TEXT NOT NULL DEFAULT '',
+                summary_statement TEXT NOT NULL DEFAULT '',
+                permanent_url_or_store TEXT NOT NULL DEFAULT '',
+                retained_until TEXT,
+                archive_hash TEXT NOT NULL DEFAULT '',
+                bias_note TEXT NOT NULL DEFAULT '',
+                ai_model_limits_json TEXT NOT NULL DEFAULT '{}',
                 PRIMARY KEY (dataset, claim_id)
             );
             CREATE TABLE IF NOT EXISTS ach_cases (
@@ -167,10 +190,157 @@ def init_db() -> None:
                 value_json TEXT NOT NULL DEFAULT '{}',
                 source TEXT NOT NULL DEFAULT '',
                 message TEXT NOT NULL DEFAULT '',
+                fetched_at TEXT,
                 PRIMARY KEY (dataset, kind)
+            );
+            CREATE TABLE IF NOT EXISTS er_profiles (
+                dataset TEXT NOT NULL,
+                profile_id TEXT NOT NULL,
+                entity_id TEXT,
+                name TEXT NOT NULL,
+                name_translit TEXT NOT NULL DEFAULT '',
+                identifiers_json TEXT NOT NULL DEFAULT '{}',
+                dba TEXT NOT NULL DEFAULT '',
+                hop_count INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL DEFAULT '',
+                observed_at TEXT NOT NULL,
+                PRIMARY KEY (dataset, profile_id)
+            );
+            CREATE TABLE IF NOT EXISTS er_matches (
+                dataset TEXT NOT NULL,
+                match_id TEXT NOT NULL,
+                profile_a TEXT NOT NULL,
+                profile_b TEXT NOT NULL,
+                entity_a TEXT,
+                entity_b TEXT,
+                match_prob REAL NOT NULL,
+                match_weight REAL NOT NULL DEFAULT 0,
+                model_version TEXT NOT NULL DEFAULT '',
+                fields_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (dataset, match_id)
+            );
+            CREATE TABLE IF NOT EXISTS er_clusters (
+                dataset TEXT NOT NULL,
+                cluster_id TEXT NOT NULL,
+                profile_id TEXT NOT NULL,
+                entity_id TEXT,
+                match_prob REAL NOT NULL DEFAULT 0,
+                hop_flag INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (dataset, cluster_id, profile_id)
+            );
+            CREATE TABLE IF NOT EXISTS vertical_items (
+                dataset TEXT NOT NULL,
+                source TEXT NOT NULL,
+                external_id TEXT NOT NULL,
+                item_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                summary TEXT NOT NULL DEFAULT '',
+                published_at TEXT,
+                observed_at TEXT NOT NULL,
+                url TEXT NOT NULL DEFAULT '',
+                body_json TEXT NOT NULL DEFAULT '{}',
+                fetched_at TEXT NOT NULL,
+                schema_version TEXT NOT NULL DEFAULT 'v1',
+                PRIMARY KEY (dataset, source, external_id)
+            );
+            CREATE TABLE IF NOT EXISTS entity_timeline (
+                dataset TEXT NOT NULL,
+                entry_id TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                source TEXT NOT NULL,
+                event_date TEXT NOT NULL,
+                title TEXT NOT NULL,
+                url TEXT NOT NULL DEFAULT '',
+                detail_json TEXT NOT NULL DEFAULT '{}',
+                PRIMARY KEY (dataset, entry_id)
+            );
+            CREATE TABLE IF NOT EXISTS ais_track_points (
+                dataset TEXT NOT NULL,
+                track_id TEXT NOT NULL,
+                vessel_id TEXT NOT NULL,
+                point_seq INTEGER NOT NULL,
+                observed_at TEXT NOT NULL,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                speed_kn REAL,
+                source TEXT NOT NULL DEFAULT '',
+                raw_json TEXT NOT NULL DEFAULT '{}',
+                PRIMARY KEY (dataset, track_id, point_seq)
+            );
+            CREATE TABLE IF NOT EXISTS ais_anomalies (
+                dataset TEXT NOT NULL,
+                anomaly_id TEXT NOT NULL,
+                track_id TEXT NOT NULL,
+                vessel_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                category TEXT NOT NULL,
+                from_time TEXT,
+                to_time TEXT,
+                distance_km REAL,
+                implied_speed_kn REAL,
+                detail TEXT NOT NULL DEFAULT '',
+                detected_at TEXT NOT NULL,
+                PRIMARY KEY (dataset, anomaly_id)
+            );
+            CREATE TABLE IF NOT EXISTS analyst_queue (
+                dataset TEXT NOT NULL,
+                item_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                title TEXT NOT NULL,
+                question TEXT NOT NULL DEFAULT '',
+                related_claims_json TEXT NOT NULL DEFAULT '[]',
+                evidence_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'open',
+                feedback TEXT,
+                feedback_note TEXT NOT NULL DEFAULT '',
+                answered_at TEXT,
+                pir_id TEXT NOT NULL DEFAULT 'PIR-01',
+                PRIMARY KEY (dataset, item_id)
+            );
+            CREATE TABLE IF NOT EXISTS ops_quarantine (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                dataset TEXT NOT NULL,
+                source TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                raw_json TEXT NOT NULL DEFAULT '{}',
+                raw_timestamp TEXT,
+                fetched_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'quarantined'
+            );
+            CREATE TABLE IF NOT EXISTS http_cache (
+                cache_key TEXT PRIMARY KEY,
+                source TEXT NOT NULL DEFAULT '',
+                status_code INTEGER,
+                content_type TEXT NOT NULL DEFAULT 'application/json',
+                body BLOB NOT NULL,
+                fetched_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                sensitive INTEGER NOT NULL DEFAULT 0
             );
             """
         )
+        _ensure_columns(
+            conn,
+            "claims",
+            {
+                "src_descriptor": "TEXT NOT NULL DEFAULT ''",
+                "summary_statement": "TEXT NOT NULL DEFAULT ''",
+                "permanent_url_or_store": "TEXT NOT NULL DEFAULT ''",
+                "retained_until": "TEXT",
+                "archive_hash": "TEXT NOT NULL DEFAULT ''",
+                "bias_note": "TEXT NOT NULL DEFAULT ''",
+                "ai_model_limits_json": "TEXT NOT NULL DEFAULT '{}'",
+            },
+        )
+        _ensure_columns(
+            conn,
+            "ingest_runs",
+            {"fetched_at": "TEXT", "raw_observed_at": "TEXT"},
+        )
+        _ensure_columns(conn, "environment_state", {"fetched_at": "TEXT"})
         conn.commit()
 
 
@@ -311,7 +481,11 @@ def delete_dataset(dataset: str) -> None:
         conn.execute("DELETE FROM events WHERE dataset = ?", (dataset,))
         conn.execute("DELETE FROM alerts WHERE dataset = ?", (dataset,))
         conn.execute("DELETE FROM ingest_runs WHERE dataset = ?", (dataset,))
-        for table in ("entities", "links", "snapshots", "claims", "ach_cases", "environment_state"):
+        for table in (
+            "entities", "links", "snapshots", "claims", "ach_cases", "environment_state",
+            "er_profiles", "er_matches", "er_clusters", "vertical_items", "entity_timeline",
+            "ais_track_points", "ais_anomalies", "analyst_queue", "ops_quarantine",
+        ):
             conn.execute(f"DELETE FROM {table} WHERE dataset = ?", (dataset,))
         conn.commit()
 
@@ -419,6 +593,8 @@ def add_ingest_run(
     fetched: int,
     stored: int,
     message: str,
+    fetched_at: datetime | None = None,
+    raw_observed_at: datetime | None = None,
 ) -> None:
     duration_ms = max(0, int((finished_at - started_at).total_seconds() * 1000))
     with closing(_connect()) as conn:
@@ -426,8 +602,8 @@ def add_ingest_run(
             """
             INSERT INTO ingest_runs (
                 dataset, source, started_at, finished_at, status,
-                fetched, stored, duration_ms, message
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                fetched, stored, duration_ms, message, fetched_at, raw_observed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dataset,
@@ -439,6 +615,8 @@ def add_ingest_run(
                 stored,
                 duration_ms,
                 message[:500],
+                to_iso(fetched_at or finished_at),
+                to_iso(raw_observed_at) if raw_observed_at else None,
             ),
         )
         conn.commit()
@@ -602,8 +780,10 @@ def upsert_claims(dataset: str, claims: Iterable[ClaimRecord]) -> int:
                 INSERT INTO claims (
                     dataset, claim_id, entity_id, statement, admiralty_source,
                     admiralty_cred, independent_group_id, snapshot_hash,
-                    ach_scores_json, tags_json, observed_at, source_label, url
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ach_scores_json, tags_json, observed_at, source_label, url,
+                    src_descriptor, summary_statement, permanent_url_or_store,
+                    retained_until, archive_hash, bias_note, ai_model_limits_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(dataset, claim_id) DO UPDATE SET
                     entity_id = excluded.entity_id,
                     statement = excluded.statement,
@@ -615,7 +795,14 @@ def upsert_claims(dataset: str, claims: Iterable[ClaimRecord]) -> int:
                     tags_json = excluded.tags_json,
                     observed_at = excluded.observed_at,
                     source_label = excluded.source_label,
-                    url = excluded.url
+                    url = excluded.url,
+                    src_descriptor = excluded.src_descriptor,
+                    summary_statement = excluded.summary_statement,
+                    permanent_url_or_store = excluded.permanent_url_or_store,
+                    retained_until = excluded.retained_until,
+                    archive_hash = excluded.archive_hash,
+                    bias_note = excluded.bias_note,
+                    ai_model_limits_json = excluded.ai_model_limits_json
                 """,
                 (
                     dataset,
@@ -631,6 +818,13 @@ def upsert_claims(dataset: str, claims: Iterable[ClaimRecord]) -> int:
                     to_iso(claim.observed_at),
                     claim.source_label,
                     claim.url,
+                    claim.src_descriptor,
+                    claim.summary_statement,
+                    claim.permanent_url_or_store,
+                    to_iso(claim.retained_until) if claim.retained_until else None,
+                    claim.archive_hash,
+                    claim.bias_note,
+                    json.dumps(claim.ai_model_limits, ensure_ascii=False),
                 ),
             )
             count += 1
@@ -703,6 +897,7 @@ def list_claims(dataset: str) -> list[dict[str, Any]]:
         item = dict(row)
         item["ach_scores"] = json.loads(item.pop("ach_scores_json") or "{}")
         item["tags"] = json.loads(item.pop("tags_json") or "[]")
+        item["ai_model_limits"] = json.loads(item.pop("ai_model_limits_json", None) or "{}")
         items.append(item)
     return items
 
@@ -776,18 +971,20 @@ def set_environment_state(
     value: dict[str, Any],
     source: str = "",
     message: str = "",
+    fetched_at: datetime | None = None,
 ) -> None:
     with closing(_connect()) as conn:
         conn.execute(
             """
             INSERT INTO environment_state (
-                dataset, kind, observed_at, value_json, source, message
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                dataset, kind, observed_at, value_json, source, message, fetched_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(dataset, kind) DO UPDATE SET
                 observed_at = excluded.observed_at,
                 value_json = excluded.value_json,
                 source = excluded.source,
-                message = excluded.message
+                message = excluded.message,
+                fetched_at = excluded.fetched_at
             """,
             (
                 dataset,
@@ -796,6 +993,7 @@ def set_environment_state(
                 json.dumps(value, ensure_ascii=False, default=str),
                 source,
                 message[:500],
+                to_iso(fetched_at) if fetched_at else None,
             ),
         )
         conn.commit()
@@ -812,3 +1010,565 @@ def get_environment_state(dataset: str, kind: str) -> dict[str, Any] | None:
     item = dict(row)
     item["value"] = json.loads(item.pop("value_json") or "{}")
     return item
+
+
+# ---------------------------------------------------------------------------
+# Part 3: vertical records, entity resolution, private runs, timelines, AIS
+# ---------------------------------------------------------------------------
+
+def _vertical_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    item["body"] = json.loads(item.pop("body_json") or "{}")
+    return item
+
+
+def upsert_vertical_items(
+    dataset: str,
+    items: Iterable[VerticalItemRecord],
+    now: datetime | None = None,
+) -> int:
+    now = now or utcnow()
+    count = 0
+    with closing(_connect()) as conn:
+        for item in items:
+            conn.execute(
+                """
+                INSERT INTO vertical_items (
+                    dataset, source, external_id, item_type, title, summary,
+                    published_at, observed_at, url, body_json, fetched_at, schema_version
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset, source, external_id) DO UPDATE SET
+                    item_type = excluded.item_type,
+                    title = excluded.title,
+                    summary = excluded.summary,
+                    published_at = excluded.published_at,
+                    observed_at = excluded.observed_at,
+                    url = excluded.url,
+                    body_json = excluded.body_json,
+                    fetched_at = excluded.fetched_at,
+                    schema_version = excluded.schema_version
+                """,
+                (
+                    dataset,
+                    item.source,
+                    item.external_id,
+                    item.item_type,
+                    item.title,
+                    item.summary,
+                    to_iso(item.published_at) if item.published_at else None,
+                    to_iso(item.observed_at),
+                    item.url,
+                    json.dumps(item.body, ensure_ascii=False),
+                    to_iso(now),
+                    item.schema_version,
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_vertical_items(dataset: str, source: str | None = None) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        if source:
+            rows = conn.execute(
+                "SELECT * FROM vertical_items WHERE dataset = ? AND source = ? "
+                "ORDER BY COALESCE(published_at, observed_at) DESC, source, external_id",
+                (dataset, source),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM vertical_items WHERE dataset = ? "
+                "ORDER BY COALESCE(published_at, observed_at) DESC, source, external_id",
+                (dataset,),
+            ).fetchall()
+    return [_vertical_from_row(row) for row in rows]
+
+
+def replace_er_profiles(dataset: str, profiles: Iterable[dict[str, Any]], now: datetime | None = None) -> int:
+    now = now or utcnow()
+    with closing(_connect()) as conn:
+        conn.execute("DELETE FROM er_profiles WHERE dataset = ?", (dataset,))
+        count = 0
+        for profile in profiles:
+            conn.execute(
+                """
+                INSERT INTO er_profiles (
+                    dataset, profile_id, entity_id, name, name_translit,
+                    identifiers_json, dba, hop_count, source, observed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset,
+                    profile["profile_id"],
+                    profile.get("entity_id"),
+                    profile["name"],
+                    profile.get("name_translit", ""),
+                    json.dumps(profile.get("identifiers") or {}, ensure_ascii=False),
+                    profile.get("dba", ""),
+                    int(profile.get("hop_count", 0) or 0),
+                    profile.get("source", ""),
+                    profile.get("observed_at") or to_iso(now),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_er_profiles(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM er_profiles WHERE dataset = ? ORDER BY profile_id", (dataset,)
+        ).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["identifiers"] = json.loads(item.pop("identifiers_json") or "{}")
+        items.append(item)
+    return items
+
+
+def replace_er_results(
+    dataset: str,
+    matches: Iterable[dict[str, Any]],
+    clusters: Iterable[dict[str, Any]],
+) -> None:
+    with closing(_connect()) as conn:
+        conn.execute("DELETE FROM er_matches WHERE dataset = ?", (dataset,))
+        conn.execute("DELETE FROM er_clusters WHERE dataset = ?", (dataset,))
+        for match in matches:
+            conn.execute(
+                """
+                INSERT INTO er_matches (
+                    dataset, match_id, profile_a, profile_b, entity_a, entity_b,
+                    match_prob, match_weight, model_version, fields_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset,
+                    match["match_id"],
+                    match["profile_a"],
+                    match["profile_b"],
+                    match.get("entity_a"),
+                    match.get("entity_b"),
+                    match["match_prob"],
+                    match.get("match_weight", 0.0),
+                    match.get("model_version", ""),
+                    json.dumps(match.get("fields", []), ensure_ascii=False),
+                    match.get("created_at") or to_iso(utcnow()),
+                ),
+            )
+        for cluster in clusters:
+            conn.execute(
+                """
+                INSERT INTO er_clusters (
+                    dataset, cluster_id, profile_id, entity_id, match_prob, hop_flag, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset,
+                    cluster["cluster_id"],
+                    cluster["profile_id"],
+                    cluster.get("entity_id"),
+                    cluster.get("match_prob", 0.0),
+                    int(bool(cluster.get("hop_flag"))),
+                    cluster.get("created_at") or to_iso(utcnow()),
+                ),
+            )
+        conn.commit()
+
+
+def list_er_matches(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM er_matches WHERE dataset = ? ORDER BY match_prob DESC, match_id",
+            (dataset,),
+        ).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["fields"] = json.loads(item.pop("fields_json") or "[]")
+        items.append(item)
+    return items
+
+
+def list_er_clusters(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM er_clusters WHERE dataset = ? ORDER BY cluster_id, match_prob DESC, profile_id",
+            (dataset,),
+        ).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["hop_flag"] = bool(item.get("hop_flag"))
+        items.append(item)
+    return items
+
+
+def replace_ais_tracks(
+    dataset: str,
+    points: Iterable[dict[str, Any]],
+    anomalies: Iterable[dict[str, Any]],
+) -> None:
+    with closing(_connect()) as conn:
+        conn.execute("DELETE FROM ais_track_points WHERE dataset = ?", (dataset,))
+        conn.execute("DELETE FROM ais_anomalies WHERE dataset = ?", (dataset,))
+        for point in points:
+            conn.execute(
+                """
+                INSERT INTO ais_track_points (
+                    dataset, track_id, vessel_id, point_seq, observed_at, lat, lon,
+                    speed_kn, source, raw_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset,
+                    point["track_id"],
+                    point["vessel_id"],
+                    int(point["point_seq"]),
+                    point["observed_at"],
+                    float(point["lat"]),
+                    float(point["lon"]),
+                    point.get("speed_kn"),
+                    point.get("source", ""),
+                    json.dumps(point.get("raw") or {}, ensure_ascii=False),
+                ),
+            )
+        for anomaly in anomalies:
+            conn.execute(
+                """
+                INSERT INTO ais_anomalies (
+                    dataset, anomaly_id, track_id, vessel_id, kind, category,
+                    from_time, to_time, distance_km, implied_speed_kn, detail, detected_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset,
+                    anomaly["anomaly_id"],
+                    anomaly["track_id"],
+                    anomaly["vessel_id"],
+                    anomaly["kind"],
+                    anomaly["category"],
+                    anomaly.get("from_time"),
+                    anomaly.get("to_time"),
+                    anomaly.get("distance_km"),
+                    anomaly.get("implied_speed_kn"),
+                    anomaly.get("detail", ""),
+                    anomaly["detected_at"],
+                ),
+            )
+        conn.commit()
+
+
+def list_ais_points(dataset: str, track_id: str | None = None) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        if track_id:
+            rows = conn.execute(
+                "SELECT * FROM ais_track_points WHERE dataset = ? AND track_id = ? "
+                "ORDER BY track_id, point_seq",
+                (dataset, track_id),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM ais_track_points WHERE dataset = ? ORDER BY track_id, point_seq",
+                (dataset,),
+            ).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["raw"] = json.loads(item.pop("raw_json") or "{}")
+        items.append(item)
+    return items
+
+
+def list_ais_anomalies(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM ais_anomalies WHERE dataset = ? ORDER BY detected_at, anomaly_id",
+            (dataset,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def upsert_entity_timeline(dataset: str, entries: Iterable[dict[str, Any]]) -> int:
+    count = 0
+    with closing(_connect()) as conn:
+        for entry in entries:
+            conn.execute(
+                """
+                INSERT INTO entity_timeline (
+                    dataset, entry_id, entity_id, source, event_date, title, url, detail_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset, entry_id) DO UPDATE SET
+                    entity_id = excluded.entity_id,
+                    source = excluded.source,
+                    event_date = excluded.event_date,
+                    title = excluded.title,
+                    url = excluded.url,
+                    detail_json = excluded.detail_json
+                """,
+                (
+                    dataset,
+                    entry["entry_id"],
+                    entry["entity_id"],
+                    entry["source"],
+                    entry["event_date"],
+                    entry["title"],
+                    entry.get("url", ""),
+                    json.dumps(entry.get("detail") or {}, ensure_ascii=False),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_entity_timeline(dataset: str, entity_id: str | None = None) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        if entity_id:
+            rows = conn.execute(
+                "SELECT * FROM entity_timeline WHERE dataset = ? AND entity_id = ? "
+                "ORDER BY event_date, entry_id",
+                (dataset, entity_id),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM entity_timeline WHERE dataset = ? ORDER BY event_date, entry_id",
+                (dataset,),
+            ).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["detail"] = json.loads(item.pop("detail_json") or "{}")
+        items.append(item)
+    return items
+
+
+def _analyst_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    item["related_claims"] = json.loads(item.pop("related_claims_json") or "[]")
+    item["evidence"] = json.loads(item.pop("evidence_json") or "[]")
+    return item
+
+
+def upsert_analyst_items(
+    dataset: str,
+    items: Iterable[dict[str, Any]],
+    now: datetime | None = None,
+) -> int:
+    now = now or utcnow()
+    count = 0
+    with closing(_connect()) as conn:
+        for item in items:
+            conn.execute(
+                """
+                INSERT INTO analyst_queue (
+                    dataset, item_id, created_at, title, question,
+                    related_claims_json, evidence_json, status, feedback,
+                    feedback_note, answered_at, pir_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset, item_id) DO UPDATE SET
+                    title = excluded.title,
+                    question = excluded.question,
+                    related_claims_json = excluded.related_claims_json,
+                    evidence_json = excluded.evidence_json,
+                    pir_id = excluded.pir_id
+                """,
+                (
+                    dataset,
+                    item["item_id"],
+                    item.get("created_at") or to_iso(now),
+                    item["title"],
+                    item.get("question", ""),
+                    json.dumps(item.get("related_claims") or [], ensure_ascii=False),
+                    json.dumps(item.get("evidence") or [], ensure_ascii=False),
+                    item.get("status", "open"),
+                    item.get("feedback"),
+                    item.get("feedback_note", ""),
+                    item.get("answered_at"),
+                    item.get("pir_id", "PIR-01"),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_analyst_items(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM analyst_queue WHERE dataset = ? "
+            "ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, created_at, item_id",
+            (dataset,),
+        ).fetchall()
+    return [_analyst_from_row(row) for row in rows]
+
+
+def get_analyst_item(dataset: str, item_id: str) -> dict[str, Any] | None:
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT * FROM analyst_queue WHERE dataset = ? AND item_id = ?",
+            (dataset, item_id),
+        ).fetchone()
+    return _analyst_from_row(row) if row else None
+
+
+def update_analyst_feedback(
+    dataset: str,
+    item_id: str,
+    feedback: str,
+    note: str = "",
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
+    now = now or utcnow()
+    with closing(_connect()) as conn:
+        cursor = conn.execute(
+            "UPDATE analyst_queue SET status = 'answered', feedback = ?, "
+            "feedback_note = ?, answered_at = ? WHERE dataset = ? AND item_id = ?",
+            (feedback, note[:1000], to_iso(now), dataset, item_id),
+        )
+        conn.commit()
+        if cursor.rowcount == 0:
+            return None
+    return get_analyst_item(dataset, item_id)
+
+
+def add_quarantine(
+    dataset: str,
+    source: str,
+    kind: str,
+    detail: str,
+    raw_json: dict[str, Any] | None = None,
+    raw_timestamp: str | None = None,
+    fetched_at: datetime | None = None,
+) -> None:
+    fetched_at = fetched_at or utcnow()
+    with closing(_connect()) as conn:
+        conn.execute(
+            """
+            INSERT INTO ops_quarantine (
+                dataset, source, kind, detail, raw_json, raw_timestamp, fetched_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                dataset,
+                source,
+                kind,
+                detail[:500],
+                json.dumps(raw_json or {}, ensure_ascii=False, default=str)[:4000],
+                raw_timestamp,
+                to_iso(fetched_at),
+            ),
+        )
+        conn.commit()
+
+
+def list_quarantine(dataset: str, limit: int = 25) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM ops_quarantine WHERE dataset = ? ORDER BY id DESC LIMIT ?",
+            (dataset, max(1, min(limit, 100))),
+        ).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["raw"] = json.loads(item.pop("raw_json") or "{}")
+        items.append(item)
+    return items
+
+
+def cache_get(cache_key: str, now: datetime | None = None) -> dict[str, Any] | None:
+    now = now or utcnow()
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT * FROM http_cache WHERE cache_key = ? AND expires_at > ?",
+            (cache_key, to_iso(now)),
+        ).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    item["body"] = bytes(item["body"] or b"")
+    item["sensitive"] = bool(item["sensitive"])
+    return item
+
+
+def cache_set(
+    cache_key: str,
+    body: bytes,
+    *,
+    source: str = "",
+    status_code: int | None = None,
+    content_type: str = "application/json",
+    fetched_at: datetime | None = None,
+    expires_at: datetime,
+    sensitive: bool = False,
+) -> None:
+    fetched_at = fetched_at or utcnow()
+    with closing(_connect()) as conn:
+        conn.execute(
+            """
+            INSERT INTO http_cache (
+                cache_key, source, status_code, content_type, body,
+                fetched_at, expires_at, sensitive
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                source = excluded.source,
+                status_code = excluded.status_code,
+                content_type = excluded.content_type,
+                body = excluded.body,
+                fetched_at = excluded.fetched_at,
+                expires_at = excluded.expires_at,
+                sensitive = excluded.sensitive
+            """,
+            (
+                cache_key,
+                source,
+                status_code,
+                content_type,
+                sqlite3.Binary(body),
+                to_iso(fetched_at),
+                to_iso(expires_at),
+                int(bool(sensitive)),
+            ),
+        )
+        conn.commit()
+
+
+def cache_stats(now: datetime | None = None) -> dict[str, Any]:
+    now = now or utcnow()
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS rows, COALESCE(SUM(LENGTH(body)), 0) AS bytes, "
+            "COALESCE(SUM(CASE WHEN expires_at > ? THEN 1 ELSE 0 END), 0) AS fresh, "
+            "COALESCE(SUM(sensitive), 0) AS sensitive FROM http_cache",
+            (to_iso(now),),
+        ).fetchone()
+    return {
+        "rows": int(row["rows"]),
+        "bytes": int(row["bytes"]),
+        "fresh": int(row["fresh"]),
+        "sensitive": int(row["sensitive"]),
+        "dedupe_note": "Cache keys are HMAC-SHA256 hashes; raw query URLs are not stored.",
+    }
+
+
+def prune_snapshots(dataset: str, keep_days: int, now: datetime | None = None) -> int:
+    now = now or utcnow()
+    cutoff = to_iso(now - timedelta(days=max(0, keep_days)))
+    with closing(_connect()) as conn:
+        cursor = conn.execute(
+            "DELETE FROM snapshots WHERE dataset = ? AND captured_at < ?",
+            (dataset, cutoff),
+        )
+        conn.commit()
+    return cursor.rowcount
+
+
+def has_part3(dataset: str) -> bool:
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM analyst_queue WHERE dataset = ? LIMIT 1", (dataset,)
+        ).fetchone()
+    return row is not None

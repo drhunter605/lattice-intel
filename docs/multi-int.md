@@ -4,6 +4,8 @@ This page covers the **Part 2** build: a FollowTheMoney-compatible entity graph,
 
 **Status in v0.2:** a working vertical slice. One Part 2 source is wired live (NOAA SWPC Kp, as a filter). Twenty-two other sources are mapped in the register as `reference` only. The shadow-fleet case is a **synthetic demo exercise**, not real intelligence.
 
+**v0.3 note:** Part 3 extends this layer in the Hub screen and [part3-hub.md](part3-hub.md): ICS 206-01 provenance is now on all demo claims, and Splink entity resolution, a hard-gap adapter layer, an AIS anti-spoofing gate, ops plumbing, and cross-domain triggers are added. Part 2 counts and rules are unchanged.
+
 No classified, clandestine, or restricted feeds are used.
 
 ## What is wired

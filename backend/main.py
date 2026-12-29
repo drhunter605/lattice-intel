@@ -15,6 +15,7 @@ from .brief import build_brief
 from .config import FRONTEND_DIR, PIR
 from .db import get_snapshot
 from .ingest import get_overview, run_live_ingest
+from .part3 import get_hub, run_er, submit_feedback
 from .seed import seed_demo_if_needed
 from .snapshots import capture_snapshot, snapshot_content
 from .tradecraft import get_tradecraft
@@ -25,6 +26,11 @@ class SnapshotRequest(BaseModel):
     text: str | None = Field(default=None, max_length=5_000_000)
     official_status: str = Field(default="", max_length=160)
     forgeability: str = Field(default="", max_length=160)
+
+
+class FeedbackRequest(BaseModel):
+    feedback: str = Field(..., pattern="^(useful|false_positive|gap)$")
+    note: str = Field(default="", max_length=1000)
 
 
 @asynccontextmanager
@@ -93,6 +99,39 @@ def brief_markdown(mode: str = Query("demo", pattern="^(demo|live)$")) -> Respon
 @app.get("/api/tradecraft")
 def tradecraft(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
     return get_tradecraft(mode)
+
+
+@app.get("/api/hub")
+def hub(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
+    try:
+        return get_hub(mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/entity-resolution/run")
+def entity_resolution_run(
+    mode: str = Query("demo", pattern="^(demo|live)$"),
+    rebuild_profiles: bool = Query(False),
+) -> dict:
+    try:
+        return run_er(mode, rebuild_profiles=rebuild_profiles)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/analyst/queue/{item_id}/feedback")
+def analyst_feedback(
+    item_id: str,
+    payload: FeedbackRequest,
+    mode: str = Query("demo", pattern="^(demo|live)$"),
+) -> dict:
+    try:
+        return submit_feedback(mode, item_id, payload.feedback, payload.note)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Analyst queue item not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/snapshots", status_code=201)

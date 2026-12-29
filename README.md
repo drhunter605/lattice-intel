@@ -1,6 +1,6 @@
 # LATTICE
 
-**Open-source all-source fusion cockpit.** One priority intelligence requirement (PIR), one normalized event schema, two confidence tiers, and an automated daily brief. A Part 2 tradecraft layer adds FollowTheMoney-compatible entities, links, and claims, evidence snapshots, Admiralty ratings, an ACH matrix, an independence gate, and an SWPC Kp filter. It uses public proxy feeds only: no classified sensors, raw intercepts, or classified weapons tables.
+**Open-source all-source fusion cockpit.** One priority intelligence requirement (PIR), one normalized event schema, two confidence tiers, and an automated daily brief. A Part 2 tradecraft layer adds FollowTheMoney-compatible entities, links, and claims, evidence snapshots, Admiralty ratings, an ACH matrix, an independence gate, and an SWPC Kp filter. A Part 3 Hub adds the remaining OSINT verticals, legal proxies behind hard-gap adapter stubs, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, ops plumbing, a human ACH queue, and four cross-domain triggers. It uses public proxy feeds only: no classified sensors, raw intercepts, or classified weapons tables.
 
 Repository: [github.com/drhunter605/lattice-intel](https://github.com/drhunter605/lattice-intel)
 
@@ -20,8 +20,9 @@ This is the fusion, link-analysis, and briefing core of the stack described in t
 | Link analysis | Evidence chain and an SVG link graph from each alert to its normalized source events. |
 | Briefing | Typed HTML brief with print/PDF support and a downloadable Markdown edition. |
 | Tradecraft (Part 2) | FollowTheMoney-compatible entity / link / claim tables, SHA-256 snapshots, Admiralty 6×6, ACH matrix, 2-group independence gate, shadow-fleet / space / ground / MASINT triggers, and a 23-source multi-INT register (1 wired, 22 reference-only). |
-| Demo mode | A synthetic, clearly labelled dataset that refreshes when older than six hours. It includes a synthetic shadow-fleet exercise against a fake vessel and company. |
-| Tests | 35 unit and API tests, with no network calls. |
+| Hub (Part 3) | 44-row vertical source register (1 wired: snapshot SHA-256; 28 stubs; 13 reference; 1 empty paid-CAI hook; 1 private layer), 6 hard-gap adapter stubs with legal proxies, Splink + DuckDB entity resolution, AIS anomaly/deception gate, ICS 206-01 provenance, schema-drift/429 quarantine, hashed cache, OPSEC routing and export sanitizers, human analyst queue, and 4 cross-domain triggers. No Part 3 external feed is polled. |
+| Demo mode | A synthetic, clearly labelled dataset that refreshes when older than six hours. It includes a synthetic shadow-fleet exercise and synthetic Part 3 vertical items, ER alias profiles, AIS track, analyst queue, and timeline. |
+| Tests | 54 unit and API tests, with no network calls. |
 
 ### Mapped, not bundled
 
@@ -35,8 +36,9 @@ The spec maps several layers to external open-source tools. This repo does **not
 - CelesTrak pass prediction, Copernicus Data Space, ASF Vertex, and Off-Nadir Delta for overhead collection.
 - Cloudflare Radar, adsb.lol, ACLED, and UCDP connectors. They are in the source register as `reference` and are not in the live loop.
 - Keyed Part 2 sources (Global Fishing Watch, Equasis, OpenSanctions / OFAC, ICIJ, AIS, imagery, RIPE Atlas, EarthScope, Safecast / OpenAQ, abuse.ch) and the CelesTrak / GEBCO / WorldCover bulk datasets. Only NOAA SWPC Kp is wired from the Part 2 register; the demo shadow-fleet case is synthetic.
+- All Part 3 external sources: CourtListener, LegiScan, govinfo, eCFR, ProMED, CDC NWSS, WHO DON, EIA, gridstatus, LBNL, USGS WDFN, USACE CWMS/LPMS, Comtrade, Census, ransomware.live, RansomLook, ArchiveBox, FCC ULS, SatNOGS, gpsjam, Umbra, Wyvern, USPTO, CISA KEV, NVD, media/forensic pipelines, c2patool, Bluesky/Telegram/Mastodon/Discord/TikTok/X, and paid CAI. They stay stubs, reference rows, empty hooks, or isolated private-layer slots; Reddit Data API is skipped for new builds.
 
-See [docs/software-stack.md](docs/software-stack.md) for the full mapping and [docs/multi-int.md](docs/multi-int.md) for the Part 2 tradecraft layer.
+See [docs/software-stack.md](docs/software-stack.md) for the full mapping, [docs/multi-int.md](docs/multi-int.md) for the Part 2 tradecraft layer, and [docs/part3-hub.md](docs/part3-hub.md) for Part 3.
 
 ## Screens
 
@@ -48,7 +50,15 @@ See [docs/software-stack.md](docs/software-stack.md) for the full mapping and [d
 |---|---|
 | ![Tradecraft entity graph, ACH matrix and triggers](docs/screenshot-tradecraft.png) | ![Live tradecraft view with SWPC Kp and captured snapshot](docs/screenshot-tradecraft-live.png) |
 
-![Method and sources view](docs/screenshot-method.png)
+| Hub view (Part 3) | Cross-domain triggers |
+|---|---|
+| ![Hub hero with register and provenance summary](docs/screenshot-hub.png) | ![Four cross-domain trigger cards firing on synthetic demo data](docs/screenshot-hub-triggers.png) |
+
+![Analyst ACH queue and synthetic vertical items](docs/screenshot-hub-queue.png)
+
+| Hub live view (empty where not wired) | Method and sources view |
+|---|---|
+| ![Hub live view showing zero vertical items and honest gaps](docs/screenshot-hub-live.png) | ![Method and sources view](docs/screenshot-method.png) |
 
 ## Quick start
 
@@ -62,7 +72,7 @@ cp .env.example .env        # optional: add a free FIRMS_MAP_KEY
 uvicorn backend.main:app --host 0.0.0.0 --port 3005
 ```
 
-Open `http://localhost:3005`. The app starts in **Demo** mode so the workflow is visible without keys. Switch to **Live** and press **Collect live** to poll the five wired public feeds (FIRMS, USGS, GDELT, IODA, and NOAA SWPC Kp), or press **Collect live** from Demo mode. The **Tradecraft** tab shows the synthetic shadow-fleet case in Demo mode and the live Kp filter plus any captured snapshots in Live mode.
+Open `http://localhost:3005`. The app starts in **Demo** mode so the workflow is visible without keys. Switch to **Live** and press **Collect live** to poll the five wired public feeds (FIRMS, USGS, GDELT, IODA, and NOAA SWPC Kp), or press **Collect live** from Demo mode. The **Tradecraft** tab shows the synthetic shadow-fleet case in Demo mode and the live Kp filter plus any captured snapshots in Live mode. The **Hub** tab shows the Part 3 layer: in Demo it exercises every trigger and cluster with synthetic, labelled records; in Live it is empty where no adapter is wired and lists the gaps.
 
 ### Scheduled collection
 
@@ -86,13 +96,21 @@ Copy `.env.example` to `.env`. All values are optional.
 | `GDELT_QUERY` | Hormuz / tanker / shipping terms | GDELT DOC 2.0 query string. Respect GDELT's one-request-per-five-seconds courtesy limit. |
 | `INGEST_INTERVAL_SECONDS` | `300` | Scheduler interval. Values below 30 are floored to 30. |
 | `REQUEST_TIMEOUT_SECONDS` | `25` | HTTP client timeout per request. |
+| `SNAPSHOT_RETENTION_DAYS` | `365` | Retention cap used by the manual snapshot prune helper. |
+| `OPS_CACHE_TTL_SECONDS` | `3600` | Default TTL for hashed HTTP response cache. |
+| `LATTICE_CACHE_SALT` | `lattice-local-cache` | HMAC salt for cache keys. Change for shared use. |
+| `LATTICE_TARGET_PROXY` | empty | Opt-in egress proxy for sensitive target lookups. Empty blocks sensitive lookups before any network call. |
+| `LATTICE_PRIVATE_LAYER_DIR` | `data/private` | Isolated directory for user-supplied CSV/GeoJSON layers. |
+| `LATTICE_ER_EM` | `0` | Set `1` to enable Splink EM (needs >= 50 profiles; unstable on tiny data). |
+| `LATTICE_ENABLE_SOCIAL_STUBS` | `0` | Marks optional social stubs as enabled; still no network requests are made. |
+| `ARCHIVEBOX_URL`, `ARCHIVEBOX_API_KEY` | empty | Optional ArchiveBox capture slot; still a stub in v0.3. |
 
 ## Data modes
 
-- **Demo** uses synthetic signals built relative to the current time. Every screen, the brief, and the API label the data as synthetic. Demo rows never mix with live rows. Demo also seeds one synthetic shadow-fleet case (5 entities, 4 links, 6 claims, 6 snapshots, 5 independent groups, synthetic Kp 2.0).
-- **Live** uses results stored by the ingestion job. On a fresh database it is empty until collection runs. Skipped, empty, and failed feeds are stored as ingest runs and exposed as data gaps. Live tradecraft starts with no claim graph; the SWPC Kp state and snapshots captured through the API are the only live Part 2 data in v0.2.
+- **Demo** uses synthetic signals built relative to the current time. Every screen, the brief, and the API label the data as synthetic. Demo rows never mix with live rows. Demo also seeds one synthetic shadow-fleet case (5 entities, 4 links, 6 claims, 6 snapshots, 5 independent groups, synthetic Kp 2.0) and synthetic Part 3 records (12 vertical items, 10 ER profiles -> 3 clusters, 9 AIS track points -> 2 anomalies, 1 analyst queue item, 3 timeline entries, synthetic gpsjam inactive state).
+- **Live** uses results stored by the ingestion job. On a fresh database it is empty until collection runs. Skipped, empty, and failed feeds are stored as ingest runs and exposed as data gaps. Live tradecraft starts with no claim graph; the SWPC Kp state and snapshots captured through the API are the only live Part 2 data in v0.3. Live Hub starts with no vertical records, AIS tracks, ER alias profiles, or analyst queue items; all six hard-gap adapters return stub results with zero records.
 
-On a database created before v0.2, the demo seed detects missing tradecraft rows and re-seeds the demo dataset on startup.
+On a database created before v0.2/v0.3, the demo seed detects missing tradecraft or Part 3 rows and re-seeds the demo dataset on startup.
 
 A typical live run from this environment returned 40 GDELT wire items, no FIRMS data (no key), no USGS events above M2.5, no IODA country event, and a quiet NOAA SWPC Kp reading (about 0.7). GDELT becomes one **unconfirmed** AOI-scoped signal group, not a multi-source alert. A single feed cannot create a multi-source tier without a located anchor. The Kp state is stored separately for the space-weather filter.
 
@@ -129,6 +147,23 @@ Full details are in [docs/architecture.md](docs/architecture.md) and [docs/data-
 
 Full details, trigger rules, and limits: [docs/multi-int.md](docs/multi-int.md).
 
+## Part 3 hub layer
+
+| Piece | What it does in v0.3 |
+|---|---|
+| Source register | 44 rows across 17 modules: 1 wired (built-in snapshot SHA-256), 28 stubs, 13 reference, 1 empty paid-CAI hook, 1 private layer. Only `snapshot_sha256` is wired. Reddit Data API is skipped for new builds. |
+| Hard-gap adapters | Six `AdapterInterface` stubs for clandestine HUMINT, restricted SIGINT/ELINT/FISINT, persistent sub-meter imagery/FMV, physical TECHINT, paid CAI, and friendly tracks/classified specs. Each maps to open legal proxies or empty hooks; every stub returns `available: false`, `records: []`. |
+| Legal proxies | CourtListener/think-tank/testimony/debrief notes; FCC ULS/SatNOGS/gpsjam reference; Umbra/Wyvern open data + optional licensed imagery slot; USPTO/CISA KEV/NVD CVE 2.0 (CPE + CNA affected blocks before enabling); paid CAI empty hooks; isolated private CSV/GeoJSON layer that refuses classified-weapon-spec markers. |
+| Entity resolution | `splink==4.0.17` + DuckDB Fellegi-Sunter (`fs-priors-v1`; optional EM with `LATTICE_ER_EM=1` and >= 50 profiles). Normalizes scripts/transliteration, DBAs, hop flags, IMO/MMSI/LEI/CIK. Stores `match_prob` and reversible cluster IDs; never merges `entities` rows. |
+| Anti-spoofing gate | Tags AIS anomalies as `denied` (dropout) or `injected` (tight loop, teleportation/impossible speed, displacement). Cross-checks gpsjam state and SWPC Kp; if interference is active, downgrades to `interference_affected`. High-priority review needs injected motion outside interference + unmatched SAR + sanctions hit. Not proof of intent. |
+| Provenance | ICS 206-01 fields on claims: `src_descriptor`, `summary_statement`, `permanent_url_or_store`, `retained_until` (>= 365 days for bottom-line findings), `archive_hash`, `bias_note`, `ai_model_limits`. AI/CV tags require `model_version`, `confidence`, and `fitness`. |
+| Ops | Schema check and quarantine for silent drift and HTTP 429; `fetched_at` vs `raw_observed_at` lag; HMAC-keyed JSON cache; snapshot retention/prune helper; sensitive target lookups blocked without `LATTICE_TARGET_PROXY`; export sanitizer strips cookies/tokens/auth headers. |
+| Analyst loop | Ambiguous multi-source conflicts route to a human ACH queue with PIR feedback (`useful`, `false_positive`, `gap`) and an optional note. The app never auto-asserts intent. |
+| Cross-domain triggers | Supply-chain choke, cyber-to-physical, regulatory pre-signal (appends to entity timeline), and deception check. Demo exercises all four with synthetic records; live stays empty and honest. |
+| Hub screen | Hero summary, triggers, provenance, ER clusters, AIS gate, analyst queue, vertical items, hard gaps, connector stubs, ops, timeline, and register. |
+
+Full details, rules, and limits: [docs/part3-hub.md](docs/part3-hub.md).
+
 ## API
 
 | Method | Path | Description |
@@ -140,6 +175,9 @@ Full details, trigger rules, and limits: [docs/multi-int.md](docs/multi-int.md).
 | `GET` | `/api/brief?mode=demo\|live` | Typed brief sections, Markdown, method note, and word count. |
 | `GET` | `/api/brief.md?mode=demo\|live` | Markdown download. |
 | `GET` | `/api/tradecraft?mode=demo\|live` | Part 2 entities, links, claims, snapshot metadata, ACH, gate, Kp summary, triggers, multi-INT register, and gaps. |
+| `GET` | `/api/hub?mode=demo\|live` | Part 3 payload: provenance, vertical items, hard gaps, connector stubs, register, ER clusters, AIS gate, triggers, analyst queue, timeline, ops, gaps, and caveats. |
+| `POST` | `/api/entity-resolution/run?mode=demo\|live` | Re-run Splink ER. Live mode builds profiles only from real stored entities and stays empty when none exist. |
+| `POST` | `/api/analyst/queue/{item_id}/feedback?mode=demo\|live` | Save PIR feedback (`useful`, `false_positive`, or `gap`) with an optional note. |
 | `POST` | `/api/snapshots?mode=live` | Capture a snapshot from `url` and/or supplied `text`; returns 201 with SHA-256 and verification. |
 | `GET` | `/api/snapshots/{hash}?mode=...` | Snapshot metadata and hash verification. |
 | `GET` | `/api/snapshots/{hash}/content?mode=...` | Raw stored snapshot bytes. |
@@ -154,7 +192,7 @@ Interactive API docs are at `/docs` when the server is running.
 .venv/bin/pytest -q
 ```
 
-Current result: **35 passed**. Tests use an isolated temporary SQLite database. Connector HTTP calls are stubbed, so the suite does not touch the network.
+Current result: **54 passed** (35 prior + 19 Part 3). Tests use an isolated temporary SQLite database. Connector HTTP calls are stubbed, so the suite does not touch the network.
 
 ## Project layout
 
@@ -168,6 +206,15 @@ backend/
   seed.py          synthetic demo dataset
   tradecraft_seed.py synthetic shadow-fleet demo case
   tradecraft.py    Admiralty, ACH, independence gate, triggers, payload
+  part3_config.py  Part 3 source register, hard-gap descriptors, env
+  adapters.py      AdapterInterface, hard-gap/platform/capture stubs, private layer loader
+  provenance.py    ICS 206-01 completeness, retention, AI-limit checks
+  entity_resolution.py Splink + DuckDB Fellegi-Sunter, reversible clusters
+  adversarial.py   AIS anomaly detector, deception cross-check gate
+  opsec.py         sensitive lookup routing, HMAC cache, export sanitizers
+  ops.py           schema drift, quarantine, timestamps, cache/storage payload
+  part3_seed.py    synthetic Part 3 demo records and conflict queue
+  part3.py         Hub payload, cross-domain triggers, ER runner, feedback
   snapshots.py     URL/text capture, SHA-256, SSRF checks
   ingest.py        live job, overview assembly, data gaps
   brief.py         typed HTML sections + Markdown brief
@@ -181,7 +228,7 @@ frontend/
   vendor/leaflet/  vendored Leaflet 1.9.4
   assets/fonts/    vendored Manrope, IBM Plex Mono, Instrument Serif
 tests/             unit and API tests (no network)
-docs/              architecture, multi-INT tradecraft, software mapping, data sources, handling rules
+docs/              architecture, multi-INT tradecraft, Part 3 hub, software mapping, data sources, handling rules
 data/              SQLite database (gitignored)
 ```
 
@@ -194,6 +241,7 @@ data/              SQLite database (gitignored)
 - The brief is concise but not a formal ICD 203 product. A human analyst must review every item before use.
 - The map uses Esri World Imagery through a public tile endpoint; check Esri's terms for your use. A self-hosted or offline map is not included.
 - **Part 2 is a tradecraft core, not full multi-INT coverage.** Only NOAA SWPC Kp is wired from the 23-row Part 2 register. Keyed maritime, finance, imagery, RF, and MASINT feeds are reference-only. The shadow-fleet case is synthetic demo data; live claims and entities cannot be posted through the API yet.
+- **Part 3 makes hard gaps visible, not filled.** Only the built-in snapshot SHA-256 is wired from the 44-row Part 3 register. CourtListener, LegiScan, eCFR, ransomware.live, CISA KEV, NVD, USACE LPMS, USGS WDFN, Comtrade/Census, FCC ULS, USPTO, MEDINT, grid/hydro, and forensic pipelines are stubs or reference-only. No live AIS, gpsjam, SAR/optical scene, paid CAI, or commercial imagery is polled; the AIS gate runs on synthetic demo track points only. No C2PA validation is executed. The Kpler 36.3% figure is cited from the spec and was not independently verified here. Splink priors are judgment values, not calibrated probabilities, and EM is optional/unstable on tiny data.
 - Kp suppression is implemented and shown, but no GNSS-jamming or RIPE Atlas cue connector exists yet to be suppressed. Ground route scoring and the MASINT ACH queue report missing inputs only.
 - Snapshots block private destinations, but the API has no authentication. Personal data in `Person` entities or claims needs a lawful basis, minimisation, retention, and redaction controls before real use.
 - No authentication, multi-user support, or database migrations are included. Do not expose the app directly to the public internet.
@@ -207,6 +255,7 @@ data/              SQLite database (gitignored)
 - **adsb.lol:** not wired. Daily archives are ODbL 1.0.
 - **NASA FIRMS, USGS, IODA, NOAA SWPC:** public data; follow each provider's terms and attribution requests. SWPC Kp is NOAA open data.
 - **Part 2 reference sources:** GFW (non-commercial, cite), Vantor (CC BY-NC 4.0), ICIJ (ODbL / CC BY-SA, cite), Umbra and Wyvern (CC BY 4.0), GLEIF and Safecast (CC0), OFAC and US government records (public domain), WorldCover (CC BY 4.0). Each row of the register in [docs/multi-int.md](docs/multi-int.md) states its access and licence; keyless access is not a licence for every use.
+- **Part 3 reference sources:** CISA KEV (CC0 1.0), Umbra/Wyvern (CC BY 4.0), US government records (public domain), platform terms for Bluesky/Telegram/Mastodon/Discord/TikTok/X, and provider terms for CourtListener, LegiScan, ProMED, EIA, gridstatus, Comtrade, and ransomware.live. Paid CAI is not licensed here and has no substitute telemetry. Each of the 44 rows in [docs/part3-hub.md](docs/part3-hub.md) and the Hub register states its status, access, and licence; keyless access is not a licence for every use.
 - **Demo signals and the demo shadow-fleet case are synthetic** and must never be presented as live reporting.
 
 More detail: [docs/data-sources.md](docs/data-sources.md), [docs/data-handling.md](docs/data-handling.md), and [docs/multi-int.md](docs/multi-int.md).

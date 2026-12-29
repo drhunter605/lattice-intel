@@ -9,6 +9,12 @@ Status values:
 
 The Part 2 multi-INT register has 23 rows: 1 wired (SWPC) and 22 reference-only. Its per-source access, licence, and handling notes are in [multi-int.md](multi-int.md).
 
+The **Part 3** register has 44 rows across 17 modules: 1 wired (built-in snapshot SHA-256), 28 stubs, 13 reference, 1 empty paid-CAI hook, and 1 private layer. No Part 3 external feed is polled in v0.3. Its per-source access, licence, proxy, and handling notes are in [part3-hub.md](part3-hub.md).
+
+- **Reddit Data API:** skipped for new builds. No Reddit adapter or stub is included.
+- **Optional TOS-compliant stubs:** Bluesky AT Protocol, Telegram, Mastodon, Discord, TikTok, X, and ArchiveBox. Disabled by default; no request is made. Access tiers and quotas must be verified per platform before enabling.
+- **No paid or classified telemetry:** the six hard-gap adapters return stub results with zero records. Paid CAI hooks stay empty. No Part 3 telemetry is mocked as live.
+
 ## Wired sources
 
 | Source | Role and category | Connector | Endpoint | Auth | Cadence and scope | Handling and limits |

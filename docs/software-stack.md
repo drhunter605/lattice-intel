@@ -43,6 +43,20 @@ The build spec maps classified software layers to open-source replacements. This
 | FININT | OpenSanctions, OFAC SDN static lists, GLEIF, US records, ICIJ | **Reference only.** Demo shadow-fleet case uses a synthetic sanctions match. No fuzzy screening or ownership resolution. |
 | Tradecraft | Snapshot capture, Admiralty 6×6, ACH, 2-group gate | **Included.** Snapshots cap at 5 MB, block non-public hosts and unsafe redirects, and verify SHA-256 on read. |
 
+## Part 3 hub coverage (v0.3)
+
+| Area | Sources / tools named in Part 3 | Status in v0.3 |
+|---|---|---|
+| SOCMINT and capture | Bluesky AT Protocol, Telegram, Mastodon, Discord, TikTok, X, ArchiveBox, SingleFile, ransomware.live, RansomLook | **Stubs or reference only.** Optional TOS-compliant connector stubs are disabled by default; ArchiveBox is an optional stub. Reddit Data API is skipped. Built-in snapshot SHA-256 is the one wired path. |
+| Legal, litigation, regulatory | CourtListener REST v4.7 + MCP, LegiScan, govinfo, eCFR | **Stubs or reference only.** Demo uses synthetic docket/rule/bill items; cached client is required before any real call. |
+| MEDINT / BIOINT | ProMED, CDC NWSS, WHO Disease Outbreak News | **Stubs or reference only.** No health data is polled. |
+| Economic, grid, hydro, trade | EIA v2, gridstatus, LBNL Queued Up, USGS WDFN, USACE CWMS/LPMS, UN Comtrade, US Census trade | **Stubs or reference only.** Demo synthetic lock/stage/trade items exercise the supply-chain trigger. |
+| Media and forensics | OCR, ASR, EXIF, perceptual hash/reverse image, deepfake checks, c2patool | **Stub slots.** No engine or model bundled; no C2PA validation is run. |
+| Hard-gap proxies | FCC ULS, SatNOGS, gpsjam, Umbra, Wyvern, licensed webcam/commercial slot, USPTO, CISA KEV, NVD CVE 2.0, paid CAI hooks, private layer | **Adapters stubbed.** Six `AdapterInterface` hard-gap stubs return zero records; paid CAI hooks are empty; private CSV/GeoJSON is isolated and refuses classified weapon specs. |
+| Entity resolution | Splink + DuckDB Fellegi-Sunter | **Included.** `splink==4.0.17`; explicit priors by default, optional EM at >= 50 profiles, deterministic fallback if Splink is absent. |
+| AIS anti-spoofing gate | Denied vs injected anomalies, gpsjam, SWPC Kp, SAR and sanctions cross-check | **Included on stored data.** No live AIS or gpsjam feed; demo uses a synthetic track. |
+| Provenance and ops | ICS 206-01 fields, schema drift/429 quarantine, timestamps, hashed cache, snapshot retention, OPSEC routing, export sanitizers, analyst queue, cross-domain triggers | **Included.** No external feed is polled; live Hub stays empty where nothing is wired. |
+
 ## Why the new UI and not ODIN / ATAK?
 
 The spec allows ODIN, TAK, or a lightweight web map. A browser console was chosen because it needs no server install, runs beside the FastAPI process, and makes the fusion logic and its caveats visible in one place. TAK or ODIN would be a better fit if the requirement grows to field users, offline-first operation, or encrypted tactical chat. In that case keep LATTICE as the ingestion and scoring service and publish selected alerts to the COP as CoT or GeoJSON.
@@ -63,4 +77,4 @@ The spec allows ODIN, TAK, or a lightweight web map. A browser console was chose
 
 ## Licensing of external tools
 
-LATTICE's own code is MIT. Tools listed above are not distributed here, so their licenses do not apply to this repository. If you integrate them, review their current terms: for example, ODIN is AGPL-3.0 per the spec, Neo4j Community has its own license, and Mattermost, Matrix, QGIS, SIERRA, and Maltego each have separate terms. Source-data terms are in [data-sources.md](data-sources.md); Part 2 source access and licences (GFW non-commercial, Vantor CC BY-NC 4.0, ICIJ ODbL / CC BY-SA, Umbra and Wyvern CC BY 4.0, GLEIF and Safecast CC0, OFAC public domain) are in [multi-int.md](multi-int.md).
+LATTICE's own code is MIT. Tools listed above are not distributed here, so their licenses do not apply to this repository. If you integrate them, review their current terms: for example, ODIN is AGPL-3.0 per the spec, Neo4j Community has its own license, and Mattermost, Matrix, QGIS, SIERRA, and Maltego each have separate terms. Source-data terms are in [data-sources.md](data-sources.md); Part 2 source access and licences (GFW non-commercial, Vantor CC BY-NC 4.0, ICIJ ODbL / CC BY-SA, Umbra and Wyvern CC BY 4.0, GLEIF and Safecast CC0, OFAC public domain) are in [multi-int.md](multi-int.md); Part 3 access, licences, and proxy rules are in [part3-hub.md](part3-hub.md).
