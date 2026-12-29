@@ -6,6 +6,8 @@ This page covers the **Part 2** build: a FollowTheMoney-compatible entity graph,
 
 **v0.3 note:** Part 3 extends this layer in the Hub screen and [part3-hub.md](part3-hub.md): ICS 206-01 provenance is now on all demo claims, and Splink entity resolution, a hard-gap adapter layer, an AIS anti-spoofing gate, ops plumbing, and cross-domain triggers are added. Part 2 counts and rules are unchanged.
 
+**v0.4 note:** Part 4 adds free-source and OSS platform reuse slots on the same spine in the Part 4 screen and [part4.md](part4.md), plus 2026 ADS-B and patent overrides. It adds no Part 2 rows and no live Part 4 connectors.
+
 No classified, clandestine, or restricted feeds are used.
 
 ## What is wired

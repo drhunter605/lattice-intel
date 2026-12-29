@@ -229,17 +229,66 @@ SOURCE_CATALOG = [
     {
         "id": "adsb_lol",
         "name": "adsb.lol",
-        "feed": "Community ADS-B point API",
+        "feed": "Community ADS-B point API + daily GitHub archives",
         "category": "air",
         "role": "Air order-of-battle proxy",
         "status": "reference",
-        "auth": "None (keyless tier limits apply)",
-        "cadence": "Seconds; 500 API req/day",
-        "license": "ODbL 1.0 archives",
+        "auth": "Keyless 500/day, 1,000/day with free key, 7,200/day with feeder",
+        "cadence": "Seconds; daily archives; 2026 quota tiers apply",
+        "license": "ODbL 1.0 + daily GitHub archives",
         "url": "https://adsb.lol/",
         "note": (
-            "Reference architecture for tanker/AWACS pattern tracking. Not "
-            "wired into PIR-01, which is scoped to maritime disruption cues."
+            "2026 override replaces ADS-B Exchange. Primary free ADS-B slot; "
+            "daily GitHub archives under ODbL 1.0. Reference only, not wired "
+            "into PIR-01 or Part 4."
+        ),
+    },
+    {
+        "id": "opensky",
+        "name": "OpenSky Network",
+        "feed": "Community ADS-B / Mode S states",
+        "category": "air",
+        "role": "Air order-of-battle proxy",
+        "status": "reference",
+        "auth": "Anonymous, free registered account, or feeder; non-commercial",
+        "cadence": "400 anon / 4,000 registered / 8,000 feeder credits/day",
+        "license": "Non-commercial; verify OpenSky terms",
+        "url": "https://opensky-network.org/",
+        "note": (
+            "2026 ADS-B override. Part 4 stub slot; not polled. Sensitive "
+            "lookups need query OPSEC routing."
+        ),
+    },
+    {
+        "id": "adsb_fi",
+        "name": "adsb.fi",
+        "feed": "Community ADS-B API",
+        "category": "air",
+        "role": "Air order-of-battle proxy",
+        "status": "reference",
+        "auth": "Keyless; 1 request/sec; personal non-commercial use",
+        "cadence": "1 request/sec; verify current limits",
+        "license": "Personal, non-commercial; verify terms",
+        "url": "https://adsb.fi/",
+        "note": (
+            "2026 ADS-B override. Part 4 stub slot; not polled. Personal "
+            "non-commercial use only."
+        ),
+    },
+    {
+        "id": "avioadsb",
+        "name": "AvioADSB",
+        "feed": "ADS-B plus ACARS/VDL2/HFDL/SATCOM/ADS-C datalinks",
+        "category": "air",
+        "role": "Air order-of-battle proxy",
+        "status": "reference",
+        "auth": "Anonymous 100/day; contributor 10,000/month",
+        "cadence": "100/day anonymous; 10k/month contributor",
+        "license": "AvioADSB terms; verify",
+        "url": "https://avioadsb.com/",
+        "note": (
+            "2026 ADS-B override. Adds ACARS/VDL2/HFDL/SATCOM/ADS-C datalinks. "
+            "Part 4 stub slot; no datalink text is collected."
         ),
     },
     {

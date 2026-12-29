@@ -1,6 +1,6 @@
 # LATTICE
 
-**Open-source all-source fusion cockpit.** One priority intelligence requirement (PIR), one normalized event schema, two confidence tiers, and an automated daily brief. A Part 2 tradecraft layer adds FollowTheMoney-compatible entities, links, and claims, evidence snapshots, Admiralty ratings, an ACH matrix, an independence gate, and an SWPC Kp filter. A Part 3 Hub adds the remaining OSINT verticals, legal proxies behind hard-gap adapter stubs, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, ops plumbing, a human ACH queue, and four cross-domain triggers. It uses public proxy feeds only: no classified sensors, raw intercepts, or classified weapons tables.
+**Open-source all-source fusion cockpit.** One priority intelligence requirement (PIR), one normalized event schema, two confidence tiers, and an automated daily brief. A Part 2 tradecraft layer adds FollowTheMoney-compatible entities, links, and claims, evidence snapshots, Admiralty ratings, an ACH matrix, an independence gate, and an SWPC Kp filter. A Part 3 Hub adds the remaining OSINT verticals, legal proxies behind hard-gap adapter stubs, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, ops plumbing, a human ACH queue, and four cross-domain triggers. Part 4 adds free threat-intel, leak, energy, corporate, research, network, and EO slots on the same spine, reuses MISP, OpenCTI, OpenAleph/Aleph Pro, GEM, and Climate TRACE, and applies the 2026 ADS-B and patent overrides. It uses public proxy feeds only: no classified sensors, raw intercepts, or classified weapons tables.
 
 Repository: [github.com/drhunter605/lattice-intel](https://github.com/drhunter605/lattice-intel)
 
@@ -21,8 +21,9 @@ This is the fusion, link-analysis, and briefing core of the stack described in t
 | Briefing | Typed HTML brief with print/PDF support and a downloadable Markdown edition. |
 | Tradecraft (Part 2) | FollowTheMoney-compatible entity / link / claim tables, SHA-256 snapshots, Admiralty 6×6, ACH matrix, 2-group independence gate, shadow-fleet / space / ground / MASINT triggers, and a 23-source multi-INT register (1 wired, 22 reference-only). |
 | Hub (Part 3) | 44-row vertical source register (1 wired: snapshot SHA-256; 28 stubs; 13 reference; 1 empty paid-CAI hook; 1 private layer), 6 hard-gap adapter stubs with legal proxies, Splink + DuckDB entity resolution, AIS anomaly/deception gate, ICS 206-01 provenance, schema-drift/429 quarantine, hashed cache, OPSEC routing and export sanitizers, human analyst queue, and 4 cross-domain triggers. No Part 3 external feed is polled. |
-| Demo mode | A synthetic, clearly labelled dataset that refreshes when older than six hours. It includes a synthetic shadow-fleet exercise and synthetic Part 3 vertical items, ER alias profiles, AIS track, analyst queue, and timeline. |
-| Tests | 54 unit and API tests, with no network calls. |
+| Additions (Part 4) | 32-row register (30 stubs, 2 reference; 0 new wired), 6 OSS platform reuse slots (MISP, OpenCTI, OpenAleph, OCCRP Aleph Pro, GEM, Climate TRACE), 2026 ADS-B and patent overrides, 3 scope-boundary stubs, and reuse of the Part 3 spine. No Part 4 external source is polled. |
+| Demo mode | A synthetic, clearly labelled dataset that refreshes when older than six hours. It includes a synthetic shadow-fleet exercise and synthetic Part 3 vertical items, ER alias profiles, AIS track, analyst queue, and timeline. Part 4 adds no synthetic rows. |
+| Tests | 62 unit and API tests, with no network calls. |
 
 ### Mapped, not bundled
 
@@ -37,8 +38,9 @@ The spec maps several layers to external open-source tools. This repo does **not
 - Cloudflare Radar, adsb.lol, ACLED, and UCDP connectors. They are in the source register as `reference` and are not in the live loop.
 - Keyed Part 2 sources (Global Fishing Watch, Equasis, OpenSanctions / OFAC, ICIJ, AIS, imagery, RIPE Atlas, EarthScope, Safecast / OpenAQ, abuse.ch) and the CelesTrak / GEBCO / WorldCover bulk datasets. Only NOAA SWPC Kp is wired from the Part 2 register; the demo shadow-fleet case is synthetic.
 - All Part 3 external sources: CourtListener, LegiScan, govinfo, eCFR, ProMED, CDC NWSS, WHO DON, EIA, gridstatus, LBNL, USGS WDFN, USACE CWMS/LPMS, Comtrade, Census, ransomware.live, RansomLook, ArchiveBox, FCC ULS, SatNOGS, gpsjam, Umbra, Wyvern, USPTO, CISA KEV, NVD, media/forensic pipelines, c2patool, Bluesky/Telegram/Mastodon/Discord/TikTok/X, and paid CAI. They stay stubs, reference rows, empty hooks, or isolated private-layer slots; Reddit Data API is skipped for new builds.
+- All Part 4 external sources and platforms: MISP, OpenCTI, CIRCL, abuse.ch, CISA KEV, OTX, OpenAleph, OCCRP Aleph Pro, GEM GIPT/Ownership Tracker, Climate TRACE, UK Companies House, Canada BODS, OpenAlex, Crossref, Semantic Scholar, arXiv, ClinicalTrials.gov v2, PubMed, openFDA, World Bank, HDX HAPI, ReliefWeb, Shodan InternetDB, GreyNoise, crt.sh, RIPEstat, RIPE RIS, Microsoft Planetary Computer, OpenSky Network, adsb.fi, AvioADSB, and USPTO Open Data Portal. They are stubs or reference rows; no Part 4 platform is installed, bundled, or polled. Skipped: ADS-B Exchange, airplanes.live, OpenCorporates, and PatentsView.
 
-See [docs/software-stack.md](docs/software-stack.md) for the full mapping, [docs/multi-int.md](docs/multi-int.md) for the Part 2 tradecraft layer, and [docs/part3-hub.md](docs/part3-hub.md) for Part 3.
+See [docs/software-stack.md](docs/software-stack.md) for the full mapping, [docs/multi-int.md](docs/multi-int.md) for the Part 2 tradecraft layer, [docs/part3-hub.md](docs/part3-hub.md) for Part 3, and [docs/part4.md](docs/part4.md) for Part 4.
 
 ## Screens
 
@@ -60,6 +62,10 @@ See [docs/software-stack.md](docs/software-stack.md) for the full mapping, [docs
 |---|---|
 | ![Hub live view showing zero vertical items and honest gaps](docs/screenshot-hub-live.png) | ![Method and sources view](docs/screenshot-method.png) |
 
+| Part 4 additions and overrides | Part 4 live view |
+|---|---|
+| ![Part 4 view with shared spine, OSS platform cards, overrides and scope stubs](docs/screenshot-part4.png) | ![Part 4 live view showing zero records and honest gaps](docs/screenshot-part4-live.png) |
+
 ## Quick start
 
 Requires Python 3.12 (3.11 should also work) and network access for the map tiles.
@@ -72,7 +78,7 @@ cp .env.example .env        # optional: add a free FIRMS_MAP_KEY
 uvicorn backend.main:app --host 0.0.0.0 --port 3005
 ```
 
-Open `http://localhost:3005`. The app starts in **Demo** mode so the workflow is visible without keys. Switch to **Live** and press **Collect live** to poll the five wired public feeds (FIRMS, USGS, GDELT, IODA, and NOAA SWPC Kp), or press **Collect live** from Demo mode. The **Tradecraft** tab shows the synthetic shadow-fleet case in Demo mode and the live Kp filter plus any captured snapshots in Live mode. The **Hub** tab shows the Part 3 layer: in Demo it exercises every trigger and cluster with synthetic, labelled records; in Live it is empty where no adapter is wired and lists the gaps.
+Open `http://localhost:3005`. The app starts in **Demo** mode so the workflow is visible without keys. Switch to **Live** and press **Collect live** to poll the five wired public feeds (FIRMS, USGS, GDELT, IODA, and NOAA SWPC Kp), or press **Collect live** from Demo mode. The **Tradecraft** tab shows the synthetic shadow-fleet case in Demo mode and the live Kp filter plus any captured snapshots in Live mode. The **Hub** tab shows the Part 3 layer: in Demo it exercises every trigger and cluster with synthetic, labelled records; in Live it is empty where no adapter is wired and lists the gaps. The **Part 4** tab shows the OSS platform reuse slots, the 2026 overrides, skipped sources, scope-boundary stubs, and the 32-row register; both Demo and Live return zero Part 4 records.
 
 ### Scheduled collection
 
@@ -103,12 +109,14 @@ Copy `.env.example` to `.env`. All values are optional.
 | `LATTICE_PRIVATE_LAYER_DIR` | `data/private` | Isolated directory for user-supplied CSV/GeoJSON layers. |
 | `LATTICE_ER_EM` | `0` | Set `1` to enable Splink EM (needs >= 50 profiles; unstable on tiny data). |
 | `LATTICE_ENABLE_SOCIAL_STUBS` | `0` | Marks optional social stubs as enabled; still no network requests are made. |
-| `ARCHIVEBOX_URL`, `ARCHIVEBOX_API_KEY` | empty | Optional ArchiveBox capture slot; still a stub in v0.3. |
+| `ARCHIVEBOX_URL`, `ARCHIVEBOX_API_KEY` | empty | Optional ArchiveBox capture slot; still a stub in v0.4. |
+| `MISP_URL`, `MISP_API_KEY`, `OPENCTI_URL`, `OPENCTI_TOKEN`, `OPENCTI_MISP_CONNECTOR_ID`, `OPENALEPH_URL`, `OPENALEPH_API_KEY`, `ALEPH_PRO_URL`, `ALEPH_PRO_API_KEY`, `GEM_DATA_URL`, `GEM_API_KEY`, `CLIMATE_TRACE_API_KEY`, `COMPANIES_HOUSE_API_KEY`, `CANADA_BODS_URL` | empty | Optional Part 4 platform/registry slots. Setting them marks a slot `configured`; no connector is enabled and no request is sent in v0.4. |
+| `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `SEMANTIC_SCHOLAR_API_KEY`, `NCBI_API_KEY`, `HDX_HAPI_APP_IDENTIFIER`, `RELIEFWEB_APPNAME`, `GREYNOISE_API_KEY`, `PC_SDK_SUBSCRIPTION_KEY`, `OPENSKY_USERNAME`, `OPENSKY_PASSWORD`, `AVIOADSB_API_KEY`, `OTX_API_KEY` | empty | Optional Part 4 free-source keys/contact fields. All Part 4 sources stay disabled stubs in v0.4. |
 
 ## Data modes
 
 - **Demo** uses synthetic signals built relative to the current time. Every screen, the brief, and the API label the data as synthetic. Demo rows never mix with live rows. Demo also seeds one synthetic shadow-fleet case (5 entities, 4 links, 6 claims, 6 snapshots, 5 independent groups, synthetic Kp 2.0) and synthetic Part 3 records (12 vertical items, 10 ER profiles -> 3 clusters, 9 AIS track points -> 2 anomalies, 1 analyst queue item, 3 timeline entries, synthetic gpsjam inactive state).
-- **Live** uses results stored by the ingestion job. On a fresh database it is empty until collection runs. Skipped, empty, and failed feeds are stored as ingest runs and exposed as data gaps. Live tradecraft starts with no claim graph; the SWPC Kp state and snapshots captured through the API are the only live Part 2 data in v0.3. Live Hub starts with no vertical records, AIS tracks, ER alias profiles, or analyst queue items; all six hard-gap adapters return stub results with zero records.
+- **Live** uses results stored by the ingestion job. On a fresh database it is empty until collection runs. Skipped, empty, and failed feeds are stored as ingest runs and exposed as data gaps. Live tradecraft starts with no claim graph; the SWPC Kp state and snapshots captured through the API are the only live Part 2 data in v0.3. Live Hub starts with no vertical records, AIS tracks, ER alias profiles, or analyst queue items; all six hard-gap adapters return stub results with zero records. Part 4 adds no rows in either mode: its 30 stubs and 2 reference rows return zero records, and its shared-spine counts are read from Part 3 Hub.
 
 On a database created before v0.2/v0.3, the demo seed detects missing tradecraft or Part 3 rows and re-seeds the demo dataset on startup.
 
@@ -164,6 +172,21 @@ Full details, trigger rules, and limits: [docs/multi-int.md](docs/multi-int.md).
 
 Full details, rules, and limits: [docs/part3-hub.md](docs/part3-hub.md).
 
+## Part 4 free additions and 2026 overrides
+
+| Piece | What it does in v0.4 |
+|---|---|
+| Source register | 32 rows across 11 modules: 30 stubs and 2 reference rows (`abusech_ioc`, `cisa_kev`). 0 new wired connectors. No Part 4 source is polled. |
+| OSS platform reuse | Six `AdapterInterface` platform slots: MISP (AGPLv3, v2.5), OpenCTI (Apache 2.0, native MISP connector to STIX 2.1 GraphQL), OpenAleph (DARC fork, FollowTheMoney-compatible vault), OCCRP Aleph Pro, GEM (GIPT Sept 2026; Ownership Tracker Nov 2026), and Climate TRACE (v5.14.0, beta API low-volume). Each records its native path, reuse rule, schema mapping, and spine targets; every slot returns zero records. Do not rebuild core IOC graphs, leak indexes, energy inventories, or emissions estimators. |
+| 2026 ADS-B override | Replaces Part 1 ADS-B Exchange. Uses adsb.lol (updated reference: 500 keyless/day, 1,000 free key/day, 7,200/day with feeder; ODbL 1.0 + daily GitHub archives), OpenSky Network (400 anon / 4,000 registered / 8,000 feeder credits/day; non-commercial), adsb.fi (1 req/sec; personal non-commercial), and AvioADSB (100/day anon; 10k/month contributor; adds ACARS/VDL2/HFDL/SATCOM/ADS-C datalinks). All three new providers are Part 4 stubs. Skipped: ADS-B Exchange and airplanes.live. |
+| 2026 patent override | Part 3 `uspto_odp` note updated: USPTO Open Data Portal only. PatentsView API is skipped because it shut down 2026-03-20. Still a stub; no patent query. |
+| Other skipped source | OpenCorporates (free only for qualifying journalists/NGOs/academics; Essentials starts at £2,250/yr for 500 calls/mo). Use UK Companies House API (OGL v3.0; officers, PSC filings), Canada BODS, and GLEIF LEI. |
+| Scope boundary | Stub-only slots for paid commercial feeds (tasked sub-meter imagery, dark-web stealer corpora, shipping manifests), proprietary internal telemetry, and automated strategic intent. No records, no substitute telemetry, no mock; intent stays with the human ACH queue. |
+| Shared spine | Reuses Part 3 Splink ER, ICS 206-01 provenance, ACH queue, anti-spoofing gate, and query OPSEC. No second scorer, schema, queue, gate, or HTTP/cache wrapper is added. |
+| Part 4 screen | Hero summary, gaps, shared-spine reuse cards, six OSS platform cards, override groups with applied-register checks, skipped sources, scope-boundary stubs, and full register. Both Demo and Live show 0 Part 4 records. |
+
+Full details, quotas, and limits: [docs/part4.md](docs/part4.md).
+
 ## API
 
 | Method | Path | Description |
@@ -176,6 +199,7 @@ Full details, rules, and limits: [docs/part3-hub.md](docs/part3-hub.md).
 | `GET` | `/api/brief.md?mode=demo\|live` | Markdown download. |
 | `GET` | `/api/tradecraft?mode=demo\|live` | Part 2 entities, links, claims, snapshot metadata, ACH, gate, Kp summary, triggers, multi-INT register, and gaps. |
 | `GET` | `/api/hub?mode=demo\|live` | Part 3 payload: provenance, vertical items, hard gaps, connector stubs, register, ER clusters, AIS gate, triggers, analyst queue, timeline, ops, gaps, and caveats. |
+| `GET` | `/api/part4?mode=demo\|live` | Part 4 payload: shared-spine reuse, OSS platform slots, 32-row register, 2026 overrides, skipped sources, scope-boundary stubs, gaps, and caveats. |
 | `POST` | `/api/entity-resolution/run?mode=demo\|live` | Re-run Splink ER. Live mode builds profiles only from real stored entities and stays empty when none exist. |
 | `POST` | `/api/analyst/queue/{item_id}/feedback?mode=demo\|live` | Save PIR feedback (`useful`, `false_positive`, or `gap`) with an optional note. |
 | `POST` | `/api/snapshots?mode=live` | Capture a snapshot from `url` and/or supplied `text`; returns 201 with SHA-256 and verification. |
@@ -192,7 +216,7 @@ Interactive API docs are at `/docs` when the server is running.
 .venv/bin/pytest -q
 ```
 
-Current result: **54 passed** (35 prior + 19 Part 3). Tests use an isolated temporary SQLite database. Connector HTTP calls are stubbed, so the suite does not touch the network.
+Current result: **62 passed** (35 prior + 19 Part 3 + 8 Part 4). Tests use an isolated temporary SQLite database. Connector HTTP calls are stubbed, so the suite does not touch the network.
 
 ## Project layout
 
@@ -215,6 +239,9 @@ backend/
   ops.py           schema drift, quarantine, timestamps, cache/storage payload
   part3_seed.py    synthetic Part 3 demo records and conflict queue
   part3.py         Hub payload, cross-domain triggers, ER runner, feedback
+  part4_config.py  Part 4 register, OSS platform descriptors, overrides, scope boundary
+  part4_adapters.py Part 4 platform/source/scope stubs and zero-record guard
+  part4.py         Part 4 payload and shared-spine reuse view
   snapshots.py     URL/text capture, SHA-256, SSRF checks
   ingest.py        live job, overview assembly, data gaps
   brief.py         typed HTML sections + Markdown brief
@@ -228,7 +255,7 @@ frontend/
   vendor/leaflet/  vendored Leaflet 1.9.4
   assets/fonts/    vendored Manrope, IBM Plex Mono, Instrument Serif
 tests/             unit and API tests (no network)
-docs/              architecture, multi-INT tradecraft, Part 3 hub, software mapping, data sources, handling rules
+docs/              architecture, multi-INT tradecraft, Part 3 hub, Part 4 additions, software mapping, data sources, handling rules
 data/              SQLite database (gitignored)
 ```
 
@@ -242,6 +269,7 @@ data/              SQLite database (gitignored)
 - The map uses Esri World Imagery through a public tile endpoint; check Esri's terms for your use. A self-hosted or offline map is not included.
 - **Part 2 is a tradecraft core, not full multi-INT coverage.** Only NOAA SWPC Kp is wired from the 23-row Part 2 register. Keyed maritime, finance, imagery, RF, and MASINT feeds are reference-only. The shadow-fleet case is synthetic demo data; live claims and entities cannot be posted through the API yet.
 - **Part 3 makes hard gaps visible, not filled.** Only the built-in snapshot SHA-256 is wired from the 44-row Part 3 register. CourtListener, LegiScan, eCFR, ransomware.live, CISA KEV, NVD, USACE LPMS, USGS WDFN, Comtrade/Census, FCC ULS, USPTO, MEDINT, grid/hydro, and forensic pipelines are stubs or reference-only. No live AIS, gpsjam, SAR/optical scene, paid CAI, or commercial imagery is polled; the AIS gate runs on synthetic demo track points only. No C2PA validation is executed. The Kpler 36.3% figure is cited from the spec and was not independently verified here. Splink priors are judgment values, not calibrated probabilities, and EM is optional/unstable on tiny data.
+- **Part 4 reuses platforms; it does not connect them.** All 30 Part 4 stubs and 2 reference rows return zero records. MISP, OpenCTI, OpenAleph, OCCRP Aleph Pro, GEM, and Climate TRACE are described, not installed or bundled. Free-source quotas and licences are recorded from the spec and were not independently verified against provider sites. No ADS-B provider, patent API, corporate registry, network-exposure API, or Planetary Computer STAC query is polled. No paid commercial feed, proprietary internal telemetry, or automated strategic intent is accepted or mocked.
 - Kp suppression is implemented and shown, but no GNSS-jamming or RIPE Atlas cue connector exists yet to be suppressed. Ground route scoring and the MASINT ACH queue report missing inputs only.
 - Snapshots block private destinations, but the API has no authentication. Personal data in `Person` entities or claims needs a lawful basis, minimisation, retention, and redaction controls before real use.
 - No authentication, multi-user support, or database migrations are included. Do not expose the app directly to the public internet.
@@ -256,6 +284,7 @@ data/              SQLite database (gitignored)
 - **NASA FIRMS, USGS, IODA, NOAA SWPC:** public data; follow each provider's terms and attribution requests. SWPC Kp is NOAA open data.
 - **Part 2 reference sources:** GFW (non-commercial, cite), Vantor (CC BY-NC 4.0), ICIJ (ODbL / CC BY-SA, cite), Umbra and Wyvern (CC BY 4.0), GLEIF and Safecast (CC0), OFAC and US government records (public domain), WorldCover (CC BY 4.0). Each row of the register in [docs/multi-int.md](docs/multi-int.md) states its access and licence; keyless access is not a licence for every use.
 - **Part 3 reference sources:** CISA KEV (CC0 1.0), Umbra/Wyvern (CC BY 4.0), US government records (public domain), platform terms for Bluesky/Telegram/Mastodon/Discord/TikTok/X, and provider terms for CourtListener, LegiScan, ProMED, EIA, gridstatus, Comtrade, and ransomware.live. Paid CAI is not licensed here and has no substitute telemetry. Each of the 44 rows in [docs/part3-hub.md](docs/part3-hub.md) and the Hub register states its status, access, and licence; keyless access is not a licence for every use.
+- **Part 4 platforms and sources:** MISP is AGPLv3 (v2.5); OpenCTI is Apache 2.0; OpenAleph, OCCRP Aleph Pro, GEM, Climate TRACE, and every Part 4 source have their own terms recorded in [docs/part4.md](docs/part4.md). UK Companies House is OGL v3.0; adsb.lol daily archives are ODbL 1.0; OpenSky Network and adsb.fi are non-commercial/personal; AvioADSB has its own terms. OpenCorporates, ADS-B Exchange, airplanes.live, and PatentsView are skipped. None of these platforms or feeds is bundled, polled, or licensed by this repository; keyless access is not a licence for every use.
 - **Demo signals and the demo shadow-fleet case are synthetic** and must never be presented as live reporting.
 
 More detail: [docs/data-sources.md](docs/data-sources.md), [docs/data-handling.md](docs/data-handling.md), and [docs/multi-int.md](docs/multi-int.md).

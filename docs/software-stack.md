@@ -24,7 +24,7 @@ The build spec maps classified software layers to open-source replacements. This
 | Internet disruption (second feed) | Cloudflare Radar | **Reference only.** Needs `CLOUDFLARE_RADAR_TOKEN`; not wired in v0.2. |
 | Narrative velocity | GDELT DOC 2.0 | **Wired**, keyless, rate-limited. One source for tiering. |
 | GNSS jamming | gpsjam.org methodology (aircraft NIC aggregated onto H3 hexes) | **Not included.** No flight data or H3 code in this repo. |
-| Air order of battle | adsb.lol or ADS-B Exchange | **Reference only.** Not wired; PIR-01 is scoped to maritime disruption. |
+| Air order of battle | adsb.lol, OpenSky Network, adsb.fi, AvioADSB (2026 override); ADS-B Exchange and airplanes.live skipped | **Reference/stub only.** Not wired; PIR-01 is scoped to maritime disruption. See [part4.md](part4.md). |
 | Maritime order of battle | AISHub or Open Waters AIS | **Not included.** The spec says not to use aisstream.io (permanent shutdown 2026-12-31; no new keys); LATTICE does not. |
 | Overhead imagery / SAR | Copernicus Data Space (Sentinel-1 SAR, Sentinel-2 optical), ASF Vertex, Off-Nadir Delta | **Reference only.** The brief recommends an imagery check after a multi-source cue; it does not fetch scenes. |
 | Human-verified conflict baseline | ACLED, UCDP | **Reference only.** Slower cadence; respect ACLED's non-commercial research license. |
@@ -57,6 +57,21 @@ The build spec maps classified software layers to open-source replacements. This
 | AIS anti-spoofing gate | Denied vs injected anomalies, gpsjam, SWPC Kp, SAR and sanctions cross-check | **Included on stored data.** No live AIS or gpsjam feed; demo uses a synthetic track. |
 | Provenance and ops | ICS 206-01 fields, schema drift/429 quarantine, timestamps, hashed cache, snapshot retention, OPSEC routing, export sanitizers, analyst queue, cross-domain triggers | **Included.** No external feed is polled; live Hub stays empty where nothing is wired. |
 
+## Part 4 additions (v0.4)
+
+| Area | Sources / platforms named in Part 4 | Status in v0.4 |
+|---|---|---|
+| Threat intel platforms | MISP (AGPLv3, v2.5), OpenCTI (Apache 2.0, native MISP connector to STIX 2.1 GraphQL) and free IOC feeds (CIRCL, abuse.ch, CISA KEV, OTX) | **Reuse slots stubbed.** No MISP server, OpenCTI graph, or IOC feed is connected. Do not rebuild the core IOC graph. |
+| Document / leak cross-reference | OpenAleph (DARC fork), OCCRP Aleph Pro | **Reuse slots stubbed.** FollowTheMoney-compatible vault, OCR/index of scanned PDFs and spreadsheets, and cross-reference of names, phones, tax IDs are described only. No vault or leak corpus. |
+| Energy and industrial | GEM GIPT (Sept 2026), GEM Ownership Tracker (Nov 2026), Climate TRACE v5.14.0 | **Reuse slots stubbed.** GEM 31,000+ assets and 27,000+ entities (PermID, LEI, ownership trees); Climate TRACE monthly emissions (901M assets, 11,575 power plants) with beta API kept low-volume and plant-activity proxy when filings lag. No download or API call. |
+| Non-US corporate / UBO | UK Companies House API (OGL v3.0), Canada BODS; OpenCorporates skipped | **Stubs/reference.** UK officers and PSC filings, Canada federal beneficial ownership. OpenCorporates free access is narrow and Essentials starts at £2,250/yr. |
+| R&D, biotech, macro | OpenAlex (CC0), Crossref, Semantic Scholar, arXiv, ClinicalTrials.gov v2, PubMed, openFDA, World Bank, HDX HAPI, ReliefWeb | **Stubs.** No API calls. Key/contact env slots declared; Semantic Scholar and PubMed keys advised. |
+| Network exposure and cloud EO | Shodan InternetDB, GreyNoise, crt.sh, RIPEstat, RIPE RIS, Microsoft Planetary Computer (STAC + NASA HLS v2.0 COGs) | **Stubs.** No queries. Planetary Computer data free; Azure compute paid only if used and not used here. |
+| ADS-B override | adsb.lol (500 keyless/day, 1,000 free key/day, 7,200/day with feeder; ODbL 1.0), OpenSky Network, adsb.fi, AvioADSB | **Reference/stubs.** ADS-B Exchange and airplanes.live skipped. AvioADSB adds ACARS/VDL2/HFDL/SATCOM/ADS-C datalinks; no datalink text collected. |
+| Patent override | USPTO Open Data Portal only; PatentsView skipped | **Stub.** PatentsView shut down 2026-03-20; Part 3 `uspto_odp` note updated. |
+| Scope boundary | Paid commercial feeds, proprietary internal telemetry, automated strategic intent | **Stubs only.** No records, no substitute telemetry, no mock. Human ACH queue handles ambiguity. |
+| Shared spine | Splink ER, ICS 206-01 provenance, ACH queue, anti-spoofing, query OPSEC | **Reused from Part 3.** No second scorer, schema, queue, gate, or OPSEC wrapper. |
+
 ## Why the new UI and not ODIN / ATAK?
 
 The spec allows ODIN, TAK, or a lightweight web map. A browser console was chosen because it needs no server install, runs beside the FastAPI process, and makes the fusion logic and its caveats visible in one place. TAK or ODIN would be a better fit if the requirement grows to field users, offline-first operation, or encrypted tactical chat. In that case keep LATTICE as the ingestion and scoring service and publish selected alerts to the COP as CoT or GeoJSON.
@@ -77,4 +92,4 @@ The spec allows ODIN, TAK, or a lightweight web map. A browser console was chose
 
 ## Licensing of external tools
 
-LATTICE's own code is MIT. Tools listed above are not distributed here, so their licenses do not apply to this repository. If you integrate them, review their current terms: for example, ODIN is AGPL-3.0 per the spec, Neo4j Community has its own license, and Mattermost, Matrix, QGIS, SIERRA, and Maltego each have separate terms. Source-data terms are in [data-sources.md](data-sources.md); Part 2 source access and licences (GFW non-commercial, Vantor CC BY-NC 4.0, ICIJ ODbL / CC BY-SA, Umbra and Wyvern CC BY 4.0, GLEIF and Safecast CC0, OFAC public domain) are in [multi-int.md](multi-int.md); Part 3 access, licences, and proxy rules are in [part3-hub.md](part3-hub.md).
+LATTICE's own code is MIT. Tools listed above are not distributed here, so their licenses do not apply to this repository. If you integrate them, review their current terms: for example, ODIN is AGPL-3.0 per the spec, Neo4j Community has its own license, and Mattermost, Matrix, QGIS, SIERRA, and Maltego each have separate terms. Source-data terms are in [data-sources.md](data-sources.md); Part 2 source access and licences (GFW non-commercial, Vantor CC BY-NC 4.0, ICIJ ODbL / CC BY-SA, Umbra and Wyvern CC BY 4.0, GLEIF and Safecast CC0, OFAC public domain) are in [multi-int.md](multi-int.md); Part 3 access, licences, and proxy rules are in [part3-hub.md](part3-hub.md); Part 4 platform reuse, source quotas, licences, and scope rules are in [part4.md](part4.md).

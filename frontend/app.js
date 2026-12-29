@@ -27,6 +27,10 @@
     hubLoading: false,
     hubError: null,
     hubBusy: false,
+    part4: null,
+    part4Mode: null,
+    part4Loading: false,
+    part4Error: null,
     layers: { alerts: true, thermal: true, seismic: true, news: true, outage: true, aoi: true, places: true },
     layerPanelOpen: false,
     toastTimer: null,
@@ -1346,6 +1350,154 @@
     </article>`;
   }
 
+  function part4HeroHtml(p) {
+    const s = p.summary || {};
+    const stats = [
+      [s.register_total, 'Register sources'],
+      [s.oss_platforms, 'OSS platforms'],
+      [s.override_providers, 'Override slots'],
+      [s.skipped_sources, 'Skipped'],
+      [s.scope_boundary_stubs, 'Scope stubs'],
+    ];
+    return `<header class="hub-hero">
+      <div class="hub-hero-main">
+        <span class="eyebrow">PART 4 / FINAL FREE ADDITIONS &amp; 2026 OVERRIDES / ${p.synthetic ? 'DEMO SPINE' : 'LIVE SPINE'}</span>
+        <h1>Reuse the platform. <em>Keep the spine.</em></h1>
+        <p>Part 4 adds free threat-intel, leak, energy, corporate, research, network, and EO slots on the Part 3 spine. It reuses MISP, OpenCTI, OpenAleph, GEM, and Climate TRACE before any custom rebuild. Every external slot is a stub: no request, no records, and no mocked telemetry.</p>
+      </div>
+      <div class="hub-hero-stats">${stats.map(([value, label]) => `<div class="hub-stat"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join('')}</div>
+    </header>`;
+  }
+
+  function part4SpineHtml(p) {
+    const spine = p.spine || {};
+    const items = spine.items || [];
+    const rows = items.map((item) => `<div class="p4-spine-item">
+      <div class="p4-item-head"><div><span class="hub-domain">${esc(item.owner || '')} · ${esc(String(item.id || '').replace(/_/g, ' '))}</span><h3>${esc(item.component)}</h3></div>${hubChip('REUSED', 'acid')}</div>
+      <div class="p4-evidence">${esc(item.evidence || '—')}</div>
+      <div class="p4-detail">${esc(item.detail || '')}</div>
+      <p>${esc(item.rule || '')}</p>
+      <div class="p4-contrib">${(item.contributors || []).map((name) => `<span>${esc(name)}</span>`).join('')}</div>
+    </div>`).join('');
+    return `<article class="hub-card hub-span-5">
+      <div class="hub-card-head"><div><span class="eyebrow">SHARED SPINE / REUSED FROM PART 3</span><h2>One spine, no second copy</h2></div>${hubChip(`${spine.reused_count ?? 0} REUSED`, 'acid')}</div>
+      <p class="hub-note">${esc(spine.note || '')}</p>
+      <div class="p4-spine-list">${rows}</div>
+    </article>`;
+  }
+
+  function part4PlatformsHtml(p) {
+    const platforms = p.oss_platforms || [];
+    const rows = platforms.map((platform) => `<article class="p4-platform">
+      <div class="p4-item-head"><div><h3>${esc(platform.name)}</h3><span class="hub-mono">${esc(platform.version)} · ${esc(platform.license)}</span></div>${hubChip('STUB · 0 RECORDS', 'amber')}</div>
+      <p><b>Native path.</b> ${esc(platform.native_integration)}</p>
+      <p class="p4-rule"><b>Reuse rule.</b> ${esc(platform.reuse_rule)}</p>
+      <div class="p4-map">${(platform.schema_mapping || []).map((mapping) => `<span><em>${esc(mapping.from)}</em> → ${esc(mapping.to)} <b>${esc(mapping.owner)}</b></span>`).join('')}</div>
+      <div class="hub-tagrow">${(platform.spine_targets || []).map((target) => `<span>${esc(target)}</span>`).join('')}</div>
+      <div class="hub-schema">Schema: ${esc((platform.schema_fields || []).join(' · '))}${(platform.required_env || []).length ? ` · env: ${esc(platform.required_env.join(', '))}` : ''}</div>
+      <p class="hub-foot">${esc(platform.note || '')}</p>
+    </article>`).join('');
+    return `<article class="hub-card hub-span-7">
+      <div class="hub-card-head"><div><span class="eyebrow">OSS PLATFORMS / REUSE BEFORE REBUILD</span><h2>${esc(platforms.length)} platforms, zero custom clones</h2></div>${hubChip(`${platforms.length} STUBS · 0 RECORDS`, 'amber')}</div>
+      <p class="hub-note">The native integration path is recorded for each platform. No platform connection is made in v0.4. Do not rebuild the core IOC graph, leak index, energy inventory, or emissions estimator.</p>
+      <div class="p4-platform-list">${rows}</div>
+    </article>`;
+  }
+
+  function part4OverridesHtml(p) {
+    const overrides = p.overrides || {};
+    const groups = [overrides.adsb, overrides.patents].filter(Boolean);
+    const groupHtml = groups.map((group) => `<article class="p4-override-group">
+      <div class="p4-item-head"><div><span class="eyebrow">2026 OVERRIDE · ${esc(String(group.action || '').toUpperCase())}</span><h3>${esc(group.title)}</h3></div>${hubChip(`${(group.providers || []).length} SLOTS`, 'amber')}</div>
+      <p class="p4-rule">${esc(group.removed_reason)}</p>
+      <div class="p4-provider-list">${(group.providers || []).map((provider) => `<div class="p4-provider">
+        <div class="p4-provider-head"><div><strong>${esc(provider.name)}</strong><span class="hub-mono">${esc(provider.id)} · ${esc(provider.license)}</span></div>${hubChip(provider.status, hubTone(provider.status))}</div>
+        <p>${esc(provider.access)}</p><em>${esc(provider.note)}</em>
+      </div>`).join('')}</div>
+    </article>`).join('');
+    const skipped = (overrides.skipped || []).map((item) => `<div class="p4-skip"><div><strong>${esc(item.name)}</strong><span>${esc(item.reason)}</span></div><em>Use: ${esc(item.replaced_by)}</em></div>`).join('');
+    const checks = (overrides.applied_checks || []).map((check) => `<div class="p4-check">${hubChip(check.present && check.updated_note ? 'APPLIED' : 'MISSING', check.present && check.updated_note ? 'acid' : 'amber')}<span>${esc(check.register)} · <b>${esc(check.id)}</b> (${esc(check.status)})</span></div>`).join('');
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">2026 OVERRIDES / APPLIED OVER PARTS 1–3</span><h2>Swap the source, keep the rule</h2></div>${hubChip(`${overrides.skipped_count ?? 0} SKIPPED`, 'idle')}</div>
+      ${groupHtml}
+      <div class="p4-skipped"><span class="eyebrow">SKIPPED SOURCES</span>${skipped}</div>
+      <details class="hub-details"><summary>Register changes applied (${(overrides.applied_checks || []).length})</summary>${checks}</details>
+    </article>`;
+  }
+
+  function part4ScopeHtml(p) {
+    const rows = p.scope_boundary || [];
+    const body = rows.map((row) => `<article class="p4-scope-item">
+      <div class="p4-item-head"><div><h3>${esc(row.name)}</h3><span class="hub-mono">${esc(row.adapter_id)} · ${esc(row.policy)}</span></div>${hubChip('OUT OF SCOPE · STUB', 'amber')}</div>
+      <p><b>Examples.</b> ${esc(row.examples)}</p>
+      <p class="p4-rule">${esc(row.reason)}</p>
+      <div class="hub-schema">Schema hook: ${esc((row.schema_fields || []).join(' · '))} · mock allowed: ${esc(row.mock_allowed)}</div>
+    </article>`).join('');
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">SCOPE BOUNDARY / STUB ONLY</span><h2>Do not mock the missing</h2></div>${hubChip(`${rows.length} STUBS`, 'amber')}</div>
+      <p class="hub-note">Paid commercial feeds, proprietary internal telemetry, and automated strategic intent are out of scope. Each slot is a stub that returns zero records. No substitute telemetry is invented.</p>
+      <div class="p4-scope-list">${body}</div>
+    </article>`;
+  }
+
+  function part4RegisterHtml(p) {
+    const register = p.register || {};
+    const sources = register.sources || [];
+    const statusChips = Object.entries(register.by_status || {}).map(([status, count]) => hubChip(`${count} ${status}`, hubTone(status))).join(' ');
+    const modules = Object.entries(register.by_module || {}).map(([module, counts]) => `<div class="hub-mod"><strong>${esc(module)}</strong><span>${Object.entries(counts).map(([status, count]) => `${esc(count)} ${esc(status)}`).join(' · ')}</span></div>`).join('');
+    const rows = sources.map((source) => `<tr><td>${esc(source.module)}</td><td><strong>${esc(source.name)}</strong></td><td>${hubChip(source.status, hubTone(source.status))}</td><td>${esc(source.spine || '—')}</td><td>${esc(source.access)}</td><td>${esc(source.license)}</td><td>${esc(source.note)}</td></tr>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">PART 4 SOURCE REGISTER</span><h2>${esc(register.total ?? 0)} sources, ${esc(register.by_status?.wired ?? 0)} new wired</h2></div><div class="hub-chip-row">${statusChips}</div></div>
+      <p class="hub-note">${esc(register.wired_note || '')}</p>
+      <div class="hub-mod-grid">${modules}</div>
+      <details class="hub-details"><summary>Full register table (${sources.length})</summary><div class="hub-scroll"><table class="hub-table"><thead><tr><th>Module</th><th>Source</th><th>Status</th><th>Spine target</th><th>Access</th><th>License</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table></div></details>
+    </article>`;
+  }
+
+  function renderPart4() {
+    const host = $('#part4-inner');
+    if (!host) return;
+    const p = state.part4 && state.part4.mode === state.mode ? state.part4 : null;
+    if (!p) {
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 4 / ADDITIONS &amp; 2026 OVERRIDES</span><h2>${state.part4Error ? 'Part 4 request failed.' : 'Loading Part 4…'}</h2><p>${esc(state.part4Error || 'Reading OSS platform slots, free-source stubs, 2026 overrides, scope boundary, and shared-spine reuse.')}</p>${state.part4Error ? `<button type="button" class="hub-btn" data-part4-retry>Retry</button> <button type="button" class="hub-btn" data-part4-demo>Open Demo</button>` : ''}</article>`;
+      return;
+    }
+    host.innerHTML = `${part4HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
+      ${part4SpineHtml(p)}
+      ${part4PlatformsHtml(p)}
+      ${part4OverridesHtml(p)}
+      ${part4ScopeHtml(p)}
+      ${part4RegisterHtml(p)}
+    </div>`;
+  }
+
+  async function loadPart4(force = false) {
+    const mode = state.mode;
+    if (!force && state.part4 && state.part4Mode === mode) {
+      if (state.view === 'part4') renderPart4();
+      return;
+    }
+    state.part4Loading = true;
+    state.part4Error = null;
+    state.part4Mode = mode;
+    if (state.view === 'part4') renderPart4();
+    try {
+      const doc = await fetchJSON(`/api/part4?mode=${mode}`);
+      if (state.mode !== mode) return;
+      state.part4 = doc;
+      state.part4Mode = mode;
+    } catch (error) {
+      if (state.mode !== mode) return;
+      state.part4Error = error.message || 'Request failed';
+      state.part4 = null;
+    } finally {
+      if (state.mode === mode) {
+        state.part4Loading = false;
+        if (state.view === 'part4') renderPart4();
+      }
+    }
+  }
+
   function renderHub() {
     const host = $('#hub-inner');
     if (!host) return;
@@ -1464,9 +1616,9 @@
 
     host.innerHTML = `
       <header class="method-hero">
-        <span class="eyebrow">METHOD &amp; SOURCES / V0.3</span>
+        <span class="eyebrow">METHOD &amp; SOURCES / V0.4</span>
         <h1>One PIR. One schema. <em>Two tiers.</em></h1>
-        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter. The Part 3 Hub adds vertical source stubs, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, and ops plumbing.</p>
+        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter. The Part 3 Hub adds vertical source stubs, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, and ops plumbing. Part 4 adds free-source and OSS platform slots (MISP, OpenCTI, OpenAleph, GEM, Climate TRACE) plus the 2026 ADS-B and patent overrides on the same spine; every Part 4 external slot is a stub.</p>
       </header>
       <div class="method-grid">
         <article class="method-card full">
@@ -1725,6 +1877,7 @@
     if (state.view === 'brief' && state.brief && state.brief.mode === state.mode) renderBrief();
     if (state.view === 'tradecraft' && state.tradecraft && state.tradecraft.mode === state.mode) renderTradecraft();
     if (state.view === 'hub' && state.hub && state.hub.mode === state.mode) renderHub();
+    if (state.view === 'part4' && state.part4 && state.part4.mode === state.mode) renderPart4();
   }
 
   function applyOverview(data, keepSelection = false) {
@@ -1807,6 +1960,9 @@
     state.hubMode = null;
     state.hubError = null;
     state.hubBusy = false;
+    state.part4 = null;
+    state.part4Mode = null;
+    state.part4Error = null;
     setLayerPanel(false);
     closeDetailRail();
     updateModeUI();
@@ -1815,6 +1971,7 @@
       if (state.view === 'brief') await loadBrief(true);
       if (state.view === 'tradecraft') await loadTradecraft(true);
       if (state.view === 'hub') await loadHub(true);
+      if (state.view === 'part4') await loadPart4(true);
     } catch (error) {
       state.mode = previous;
       state.selectedId = null;
@@ -1823,6 +1980,7 @@
       try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
       if (state.view === 'tradecraft') loadTradecraft(true);
       if (state.view === 'hub') loadHub(true);
+      if (state.view === 'part4') loadPart4(true);
     }
   }
 
@@ -1843,6 +2001,9 @@
     state.hubMode = null;
     state.hubError = null;
     state.hubBusy = false;
+    state.part4 = null;
+    state.part4Mode = null;
+    state.part4Error = null;
     state.mode = 'live';
     setLayerPanel(false);
     closeDetailRail();
@@ -1864,6 +2025,7 @@
       if (state.view === 'brief') loadBrief(true);
       if (state.view === 'tradecraft') loadTradecraft(true);
       if (state.view === 'hub') loadHub(true);
+      if (state.view === 'part4') loadPart4(true);
     } catch (error) {
       state.mode = previousMode;
       state.selectedId = null;
@@ -1872,6 +2034,7 @@
       try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
       if (state.view === 'tradecraft') loadTradecraft(true);
       if (state.view === 'hub') loadHub(true);
+      if (state.view === 'part4') loadPart4(true);
     } finally {
       state.collectRunning = false;
       workspace.classList.remove('is-busy');
@@ -1880,7 +2043,7 @@
   }
 
   function setView(view) {
-    if (!['cop', 'brief', 'tradecraft', 'hub', 'method'].includes(view)) return;
+    if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'method'].includes(view)) return;
     state.view = view;
     $$('.view').forEach((section) => section.classList.toggle('is-active', section.id === `view-${view}`));
     $$('.nav-item').forEach((button) => {
@@ -1901,6 +2064,10 @@
       closeDetailRail();
       if (state.hub && state.hub.mode === state.mode) renderHub();
       loadHub();
+    } else if (view === 'part4') {
+      closeDetailRail();
+      if (state.part4 && state.part4.mode === state.mode) renderPart4();
+      loadPart4();
     } else if (view === 'method') {
       renderMethod();
     } else if (view === 'cop' && map) {
@@ -1982,6 +2149,13 @@
       if (feedback) { sendHubFeedback(feedback.dataset.hubItem, feedback.dataset.hubFeedback); }
     });
 
+    $('#part4-inner')?.addEventListener('click', (event) => {
+      const retry = event.target.closest('[data-part4-retry]');
+      if (retry) { loadPart4(true); return; }
+      const demo = event.target.closest('[data-part4-demo]');
+      if (demo) setMode('demo');
+    });
+
     $('#layers-btn')?.addEventListener('click', () => setLayerPanel(!state.layerPanelOpen));
     $('#layer-panel')?.addEventListener('click', (event) => {
       if (event.target.closest('[data-action="close-layers"]')) setLayerPanel(false);
@@ -2033,6 +2207,7 @@
       if (state.view === 'brief') await loadBrief();
       if (state.view === 'tradecraft') await loadTradecraft();
       if (state.view === 'hub') await loadHub();
+      if (state.view === 'part4') await loadPart4();
     } catch (error) {
       renderFatal(error);
       showToast(`Could not load overview: ${error.message}`, 'error', 8000);

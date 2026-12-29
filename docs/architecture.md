@@ -58,11 +58,13 @@ flowchart LR
 | Adversarial gate | `backend/adversarial.py` | AIS denied/injected anomaly classification and gpsjam/SWPC Kp cross-check; never stands alone as proof. |
 | Provenance and OPSEC | `backend/provenance.py`, `backend/opsec.py`, `backend/ops.py` | ICS 206-01 completeness and retention, sensitive routing, HMAC cache, export sanitizers, schema drift/429 quarantine, ops payload. |
 | Part 3 hub | `backend/part3.py`, `backend/part3_seed.py` | Hub payload, four cross-domain triggers, analyst queue/feedback, ER runner, synthetic demo records. |
+| Part 4 config and stubs | `backend/part4_config.py`, `backend/part4_adapters.py` | 32-row Part 4 register, six OSS platform reuse slots, 2026 overrides, three scope-boundary stubs, and the zero-record guard. |
+| Part 4 layer | `backend/part4.py` | `/api/part4` payload and shared-spine reuse view. No Part 4 external source is live. |
 | Snapshots | `backend/snapshots.py` | Capture supplied text or a public URL, hash bytes with SHA-256, store the BLOB, block non-public hosts and unsafe redirects, cap at 5 MB. |
 | Brief | `backend/brief.py` | Turn an overview into typed sections plus a Markdown rendition. |
 | Scheduler | `backend/scheduler.py` | Separate process. `--once` or an interval loop. |
 | API | `backend/main.py` | Read endpoints, synchronous ingest endpoint, and static frontend hosting. |
-| Frontend | `frontend/` | Leaflet map, layer controls, alert cards, evidence view, brief, Tradecraft view, Hub view, method view. |
+| Frontend | `frontend/` | Leaflet map, layer controls, alert cards, evidence view, brief, Tradecraft view, Hub view, Part 4 view, method view. |
 
 ## PIR-01
 

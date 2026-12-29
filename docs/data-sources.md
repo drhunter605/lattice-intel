@@ -11,9 +11,12 @@ The Part 2 multi-INT register has 23 rows: 1 wired (SWPC) and 22 reference-only.
 
 The **Part 3** register has 44 rows across 17 modules: 1 wired (built-in snapshot SHA-256), 28 stubs, 13 reference, 1 empty paid-CAI hook, and 1 private layer. No Part 3 external feed is polled in v0.3. Its per-source access, licence, proxy, and handling notes are in [part3-hub.md](part3-hub.md).
 
+The **Part 4** register has 32 rows across 11 modules: 30 stubs and 2 reference rows (`abusech_ioc`, `cisa_kev`), with 0 new wired connectors. Six OSS platform slots describe native reuse paths for MISP, OpenCTI, OpenAleph, OCCRP Aleph Pro, GEM, and Climate TRACE; none is connected, installed, or polled. No Part 4 source is polled in v0.4. Per-source details and the 2026 overrides are in [part4.md](part4.md).
+
 - **Reddit Data API:** skipped for new builds. No Reddit adapter or stub is included.
 - **Optional TOS-compliant stubs:** Bluesky AT Protocol, Telegram, Mastodon, Discord, TikTok, X, and ArchiveBox. Disabled by default; no request is made. Access tiers and quotas must be verified per platform before enabling.
 - **No paid or classified telemetry:** the six hard-gap adapters return stub results with zero records. Paid CAI hooks stay empty. No Part 3 telemetry is mocked as live.
+- **Part 4 scope boundary:** paid commercial feeds (tasked sub-meter imagery, dark-web stealer corpora, shipping manifests), proprietary internal telemetry, and automated strategic intent are stub-only. No substitute telemetry is mocked. Skipped sources: ADS-B Exchange, airplanes.live, OpenCorporates, and PatentsView (shut down 2026-03-20).
 
 ## Wired sources
 
@@ -38,7 +41,7 @@ The **Part 3** register has 44 rows across 17 modules: 1 wired (built-in snapsho
 | Source | Spec role | Why it is not wired in v0.2 | License or terms to respect | Integration note |
 |---|---|---|---|---|
 | Cloudflare Radar | Second regional DNS/web traffic drop proxy | Requires an API token; IODA already covers the outage category | Cloudflare API terms | Add as another `outage` connector when a token is available. Two feeds in the same category would still need an independence check before counting as 2 corroborating types. |
-| adsb.lol | Air order-of-battle proxy; tanker/AWACS darkening, holding patterns | PIR-01 is scoped to maritime disruption cues; adds an air layer and new scoring decisions | ODbL 1.0 for daily archives; keyless API limits (about 500 requests/day) | ADS-B Exchange is an alternative with a paid API. |
+| adsb.lol | Air order-of-battle proxy; tanker/AWACS darkening, holding patterns | PIR-01 is scoped to maritime disruption cues; adds an air layer and new scoring decisions | ODbL 1.0 for daily archives; 2026 quota tiers: 500 keyless/day, 1,000 free key/day, 7,200/day with feeder | 2026 override replaces ADS-B Exchange. OpenSky Network (400 anon / 4,000 registered / 8,000 feeder credits/day), adsb.fi (1 req/sec personal non-commercial), and AvioADSB (100/day anon; 10k/month contributor) are added as reference slots. None is polled. Skipped: ADS-B Exchange, airplanes.live. |
 | CelesTrak | Public TLEs and AOI pass prediction | Planned collection-planning job, not a trigger feed; also a Part 2 Space register row | Public catalog; check per-series notes. Public and commercial satellites only. | Offline pass predictor writes candidate passes to "Next collection"; Part 2 plans GP/TLE epoch diffing. |
 | Copernicus Data Space | Sentinel-2 optical (10-20 m) and Sentinel-1 SAR (5-20 m, 6-day two-satellite / 12-day one-satellite repeat) | Manual or queued imagery check after a cue | Copernicus open data, free account | Replaces Sentinel Hub EO Browser, retired 2026-03-20. |
 | ASF Vertex | Processed SAR / InSAR scenes | Needs free Earthdata Login; not a live trigger | NASA / ASF terms, Earthdata Login | Analyst follow-up link after a cue. |
@@ -56,6 +59,7 @@ The Part 2 register in [multi-int.md](multi-int.md) lists the maritime, space, g
 - **Sentinel Hub EO Browser:** retired 2026-03-20 per the spec. Use Copernicus Data Space instead.
 - **gpsjam.org:** the H3/NIC aggregation methodology is not implemented. There is no ADS-B or GNSS-jamming connector in this repo. The SWPC Kp filter is wired so future GNSS/RIPE cues can be suppressed during storms.
 - **Classified sensors, raw intercepts, classified weapons tables:** out of scope by design.
+- **Part 4 skipped and stub-only sources:** ADS-B Exchange and airplanes.live are skipped for the 2026 ADS-B override. OpenCorporates is skipped because free access is narrow and Essentials starts at £2,250/yr for 500 calls/mo; use UK Companies House API and Canada BODS. PatentsView API is skipped (shutdown 2026-03-20); use USPTO Open Data Portal only. Paid commercial feeds, proprietary internal telemetry, and automated strategic intent stay stubs and are never mocked. Full list in [part4.md](part4.md).
 
 ## Licensing rules in the live loop
 

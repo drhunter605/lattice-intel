@@ -107,6 +107,14 @@ If a source is skipped, empty, late, or broken:
 - **Analyst loop.** Ambiguous multi-source conflicts go to a human ACH queue. Feedback is explicit (`useful`, `false_positive`, `gap`) with an optional note. The app never auto-asserts intent.
 - **C2PA and forensics.** `c2patool`, OCR, ASR, EXIF, perceptual hashing/reverse image search, and deepfake checks are stub slots. If enabled later, validate Trust List + CRL/OCSP + full cert chain (Interim Trust List frozen 2026-01-01); self-signed manifests can be forged. C2PA is provenance, not proof of truth.
 
+## 10c. Part 4 handling additions
+
+- **Platforms are reused, not rebuilt.** MISP, OpenCTI, OpenAleph/OCCRP Aleph Pro, GEM, and Climate TRACE are recorded as native integration paths with reuse rules and schema mappings. None is installed, bundled, connected, or polled in v0.4. The Part 3 spine stays authoritative for ER, provenance, ACH, anti-spoofing, and query OPSEC.
+- **Everything Part 4 is a stub or reference row.** All 30 stubs and 2 reference rows return `available: false`, `records: []`. Live and Demo part4 payloads return 0 records. Demo adds no synthetic Part 4 rows; shared-spine counts come from the synthetic Part 3 demo.
+- **Scope boundary.** Paid commercial feeds (tasked sub-meter imagery, dark-web stealer corpora, shipping manifests), proprietary internal telemetry, and automated strategic intent are stub-only with `mock_allowed: false`. No substitute telemetry is invented. Intent ambiguity goes to the human ACH queue.
+- **2026 overrides.** ADS-B Exchange and airplanes.live are skipped for adsb.lol, OpenSky Network, adsb.fi, and AvioADSB. PatentsView is skipped (shutdown 2026-03-20) for USPTO Open Data Portal only. OpenCorporates is skipped for UK Companies House API (OGL v3.0) and Canada BODS. No ADS-B or patent connector is live.
+- **OPSEC and terms.** All Part 4 platform and source slots reuse the Part 3 `LATTICE_TARGET_PROXY` gate, HMAC cache keys, and export sanitizers. Free-source quotas and licences are recorded from the Part 4 specification and were not independently verified against provider sites; verify current terms before enabling a connector. MISP is AGPLv3 and OpenCTI is Apache 2.0; integrating or distributing them carries separate obligations.
+
 ## 11. Analyst use
 
 Before escalating a cue:

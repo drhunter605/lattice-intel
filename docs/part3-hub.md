@@ -2,6 +2,8 @@
 
 This page covers the **Part 3** build (v0.3). It adds the remaining OSINT domains, legal proxies for collection hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, ops plumbing, a human analyst queue, and four cross-domain triggers. It joins Part 1 and Part 2 in the same SQLite database and browser console.
 
+**v0.4 note:** Part 4 reuses this spine and applies the 2026 overrides (the `uspto_odp` note now skips PatentsView for USPTO Open Data Portal only). Part 3 counts and rules are unchanged; see [part4.md](part4.md).
+
 ## Status in v0.3
 
 **Only the built-in snapshot SHA-256 path is wired in the Part 3 source register.** Everything else is one of:
