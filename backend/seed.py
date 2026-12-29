@@ -150,10 +150,10 @@ def build_demo_events(now: datetime) -> list[NormalizedEvent]:
     ]
 
 
-def seed_demo_if_needed(force: bool = False) -> bool:
+def seed_demo_if_needed(force: bool = False, now: datetime | None = None) -> bool:
     """Seed demo rows when empty or older than six hours. Returns True if seeded."""
     init_db()
-    now = utcnow()
+    now = now or utcnow()
     seeded_at = get_meta("demo_seeded_at")
     existing = list_events("demo", since_hours=48, now=now)
     if not force and seeded_at and existing and has_tradecraft("demo") and has_part3("demo"):

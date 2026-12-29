@@ -1,6 +1,6 @@
 # LATTICE
 
-**Open-source all-source fusion cockpit.** One priority intelligence requirement (PIR), one normalized event schema, two confidence tiers, and an automated daily brief. A Part 2 tradecraft layer adds FollowTheMoney-compatible entities, links, and claims, evidence snapshots, Admiralty ratings, an ACH matrix, an independence gate, and an SWPC Kp filter. A Part 3 Hub adds the remaining OSINT verticals, legal proxies behind hard-gap adapter stubs, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, ops plumbing, a human ACH queue, and four cross-domain triggers. Part 4 adds free threat-intel, leak, energy, corporate, research, network, and EO slots on the same spine, reuses MISP, OpenCTI, OpenAleph/Aleph Pro, GEM, and Climate TRACE, and applies the 2026 ADS-B and patent overrides. Part 5 adds free mosaic triangulation across bureaucracy, physics, movement, and ownership, with 23 source slots, 5 cross-plane join patterns, and mandatory guardrails. Part 6 adds one guarded HTTP client with a 30-minute REST cadence, tuple-keyed TTL + ETag cache, persistent token bucket, Retry-After and exponential backoff, a 30-minute circuit breaker, a daily bulk/delta lane, and fail-closed rate-limit config. It uses public proxy feeds only: no classified sensors, raw intercepts, or classified weapons tables.
+**Open-source all-source fusion cockpit.** One priority intelligence requirement (PIR), one normalized event schema, two confidence tiers, and an automated daily brief. A Part 2 tradecraft layer adds FollowTheMoney-compatible entities, links, and claims, evidence snapshots, Admiralty ratings, an ACH matrix, an independence gate, and an SWPC Kp filter. A Part 3 Hub adds the remaining OSINT verticals, legal proxies behind hard-gap adapter stubs, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, ops plumbing, a human ACH queue, and four cross-domain triggers. Part 4 adds free threat-intel, leak, energy, corporate, research, network, and EO slots on the same spine, reuses MISP, OpenCTI, OpenAleph/Aleph Pro, GEM, and Climate TRACE, and applies the 2026 ADS-B and patent overrides. Part 5 adds free mosaic triangulation across bureaucracy, physics, movement, and ownership, with 23 source slots, 5 cross-plane join patterns, and mandatory guardrails. Part 6 adds one guarded HTTP client with a 30-minute REST cadence, tuple-keyed TTL + ETag cache, persistent token bucket, Retry-After and exponential backoff, a 30-minute circuit breaker, a daily bulk/delta lane, and fail-closed rate-limit config. Part 7 adds free-tier cross-domain physical proxy fusion: SWPC Kp/Dst, USGS/EMSC seismic summaries, and Open-Meteo surface pressure are logged to proxy_observations for rolling 30-day baselines; anomalies above 2.5 sigma (static thresholds before 14 days) stay suppressed unless 2 or more independent domains align within 50 km and 60 minutes. It uses public proxy feeds only: no classified sensors, raw intercepts, or classified weapons tables.
 
 Repository: [github.com/drhunter605/lattice-intel](https://github.com/drhunter605/lattice-intel)
 
@@ -13,7 +13,7 @@ This is the fusion, link-analysis, and briefing core of the stack described in t
 | Layer | What this repo does |
 |---|---|
 | One PIR | PIR-01 asks whether a disruptive maritime security event is developing in the Strait of Hormuz corridor in the last 24 hours. |
-| Ingestion | Wired connectors for NASA FIRMS (VIIRS 375 m), USGS earthquakes, GDELT DOC 2.0, Georgia Tech IODA, and NOAA SWPC Kp (as a filter). A separate scheduler process polls them. |
+| Ingestion | Wired connectors for NASA FIRMS (VIIRS 375 m), USGS and EMSC earthquakes, GDELT DOC 2.0, Georgia Tech IODA, NOAA SWPC Kp/Dst (space-weather context/filter), and Open-Meteo surface pressure. A separate scheduler process polls them. |
 | Normalization | Every item maps to one event schema: `source`, `observed_at`, `freshness_seconds`, `confidence_tier`, `url`, plus optional point geometry. |
 | Corroboration | Point clusters use a 50 km / 6 h rule. A transparent 0-100 score and two tiers (`unconfirmed`, `multi-source`). |
 | Map UI | Leaflet map with Esri World Imagery, raw signal layers, multi-source alert rings, layer toggles, and a 24 h activity strip. |
@@ -23,9 +23,10 @@ This is the fusion, link-analysis, and briefing core of the stack described in t
 | Hub (Part 3) | 44-row vertical source register (1 wired: snapshot SHA-256; 28 stubs; 13 reference; 1 empty paid-CAI hook; 1 private layer), 6 hard-gap adapter stubs with legal proxies, Splink + DuckDB entity resolution, AIS anomaly/deception gate, ICS 206-01 provenance, schema-drift/429 quarantine, hashed cache, OPSEC routing and export sanitizers, human analyst queue, and 4 cross-domain triggers. No Part 3 external feed is polled. |
 | Additions (Part 4) | 32-row register (30 stubs, 2 reference; 0 new wired), 6 OSS platform reuse slots (MISP, OpenCTI, OpenAleph, OCCRP Aleph Pro, GEM, Climate TRACE), 2026 ADS-B and patent overrides, 3 scope-boundary stubs, and reuse of the Part 3 spine. No Part 4 external source is polled. |
 | Mosaic (Part 5) | 23-row register (21 stubs, 1 manual FCC ELS/EAS, 1 reference BIS rule watch; 0 polled), 5 cross-plane join patterns, 3 paid or manual-only sources excluded from automated polling (EOG, Google Popular Times, Strava), orthogonal/mundane-cause/entity-scope guardrails, 6 reused spine items, and 10 synthetic demo candidates (5 promoted, 4 mundane held, 1 needs more planes). No Part 5 source is polled. |
-| Cadence (Part 6) | 22 provider policies: 15 active REST at 30 minutes or greater and 7 bulk/delta at daily cadence. One `HttpClient.fetch_with_guard(provider, url, params, ttl_s)` wraps every connector. SQLite TTL + ETag cache, persistent token bucket in `api_usage_log`, Retry-After/backoff up to 5 retries, 30-minute circuit breaker logged to `ingest_health`, and fail-closed missing configs. |
-| Demo mode | A synthetic, clearly labelled dataset that refreshes when older than six hours. It includes a synthetic shadow-fleet exercise, synthetic Part 3 vertical items, ER alias profiles, AIS track, analyst queue, and timeline, plus 10 synthetic Part 5 mosaic candidates. Part 4 adds no synthetic rows. Part 6 is a control-plane view with no synthetic records. |
-| Tests | 82 unit and API tests, with no network calls. |
+| Cadence (Part 6) | 24 provider policies: 17 active REST at 30 minutes or greater and 7 bulk/delta at daily cadence. One `HttpClient.fetch_with_guard(provider, url, params, ttl_s)` wraps every connector. SQLite TTL + ETag cache, persistent token bucket in `api_usage_log`, Retry-After/backoff up to 5 retries, 30-minute circuit breaker logged to `ingest_health`, and fail-closed missing configs. |
+| Proxy fusion (Part 7) | 12-row free-proxy register: 5 wired (`swpc_kp`, `swpc_dst`, `usgs_quake`, `emsc_quake`, `open_meteo_pressure`), 3 reused (`part3_ais_gate`, `firms_viirs`, `gdelt_doc`), 3 stubs (`igs_ionosphere`, `opensky`, `adsb_fi`), 1 synthetic demo source. Every poll runs through the Part 6 guard at 30 minutes. 2.5σ rolling 30-day baseline (static thresholds before 14 days), 50 km / 60 min correlation, ≥2 independent domains and ≥2 sources, disconfirmation checks, and the required alert output tuple. No paid API, raw waveform, restricted telecom, or subsea data. |
+| Demo mode | A synthetic, clearly labelled dataset that refreshes when older than six hours. It includes a synthetic shadow-fleet exercise, synthetic Part 3 vertical items, ER alias profiles, AIS track, analyst queue, and timeline, plus 10 synthetic Part 5 mosaic candidates. Part 4 adds no synthetic rows. Part 6 is a control-plane view with no synthetic records. Part 7 seeds 30 synthetic baseline days, one aligned six-domain cluster, and one suppressed single-source seismic anomaly. |
+| Tests | 93 unit and API tests, with no network calls. |
 
 ### Mapped, not bundled
 
@@ -43,7 +44,7 @@ The spec maps several layers to external open-source tools. This repo does **not
 - All Part 4 external sources and platforms: MISP, OpenCTI, CIRCL, abuse.ch, CISA KEV, OTX, OpenAleph, OCCRP Aleph Pro, GEM GIPT/Ownership Tracker, Climate TRACE, UK Companies House, Canada BODS, OpenAlex, Crossref, Semantic Scholar, arXiv, ClinicalTrials.gov v2, PubMed, openFDA, World Bank, HDX HAPI, ReliefWeb, Shodan InternetDB, GreyNoise, crt.sh, RIPEstat, RIPE RIS, Microsoft Planetary Computer, OpenSky Network, adsb.fi, AvioADSB, and USPTO Open Data Portal. They are stubs or reference rows; no Part 4 platform is installed, bundled, or polled. Skipped: ADS-B Exchange, airplanes.live, OpenCorporates, and PatentsView.
 - All Part 5 sources: FCC ELS/EAS, FAA Aircraft Registry, SAM.gov, USAspending.gov, EU TED v3, UK Find a Tender, NASA TEMPO, ESA Sentinel-5P, NASA Black Marble, EIA API v2, EPA ECHO, NGA MSI, FAA NMS, OurAirports, AWC Data API, SkyLink Free, EOG VNF/VBD, Trade.gov CSL, UK Sanctions List, BIS 50% rule watch, HeiGIT ohsome 2.0, Google Popular Times, and Strava Global Heatmap. All are stubs, manual slots, or rule watches; no Part 5 source is polled. EOG, Google Popular Times, and Strava are excluded from automated polling and are never scraped or mocked.
 
-See [docs/software-stack.md](docs/software-stack.md) for the full mapping, [docs/multi-int.md](docs/multi-int.md) for the Part 2 tradecraft layer, [docs/part3-hub.md](docs/part3-hub.md) for Part 3, [docs/part4.md](docs/part4.md) for Part 4, [docs/part5.md](docs/part5.md) for Part 5, and [docs/part6.md](docs/part6.md) for Part 6.
+See [docs/software-stack.md](docs/software-stack.md) for the full mapping, [docs/multi-int.md](docs/multi-int.md) for the Part 2 tradecraft layer, [docs/part3-hub.md](docs/part3-hub.md) for Part 3, [docs/part4.md](docs/part4.md) for Part 4, [docs/part5.md](docs/part5.md) for Part 5, [docs/part6.md](docs/part6.md) for Part 6, and [docs/part7.md](docs/part7.md) for Part 7.
 
 ## Screens
 
@@ -77,6 +78,10 @@ See [docs/software-stack.md](docs/software-stack.md) for the full mapping, [docs
 |---|---|
 | ![Part 6 view with guardrails, cadence, provider policies, cache and health](docs/screenshot-part6.png) | ![Part 6 live view with local guard state and fail-closed rules](docs/screenshot-part6-live.png) |
 
+| Part 7 physical proxy fusion | Part 7 live view |
+|---|---|
+| ![Part 7 view with free proxy modules, alert logic and synthetic baseline summary](docs/screenshot-part7.png) | ![Part 7 live view with zero observations and honest gaps](docs/screenshot-part7-live.png) |
+
 ## Quick start
 
 Requires Python 3.12 (3.11 should also work) and network access for the map tiles.
@@ -89,7 +94,7 @@ cp .env.example .env        # optional: add a free FIRMS_MAP_KEY
 uvicorn backend.main:app --host 0.0.0.0 --port 3005
 ```
 
-Open `http://localhost:3005`. The app starts in **Demo** mode so the workflow is visible without keys. Switch to **Live** and press **Collect live** to poll the five wired public feeds (FIRMS, USGS, GDELT, IODA, and NOAA SWPC Kp), or press **Collect live** from Demo mode. The **Tradecraft** tab shows the synthetic shadow-fleet case in Demo mode and the live Kp filter plus any captured snapshots in Live mode. The **Hub** tab shows the Part 3 layer: in Demo it exercises every trigger and cluster with synthetic, labelled records; in Live it is empty where no adapter is wired and lists the gaps. The **Part 4** tab shows the OSS platform reuse slots, the 2026 overrides, skipped sources, scope-boundary stubs, and the 32-row register; both Demo and Live return zero Part 4 records. The **Part 5** tab shows the 5 join patterns, guardrails, 2026 changes, synthetic demo candidates, paid/manual exclusions, shared-spine reuse, and the 23-row register; live mode has no candidates and no records. The **Part 6** tab shows the 7 outbound guards, the 30-minute cadence and retry baseline, the named provider rules, the 22-provider rate-limit registry, usage counters, health, cache, and schema.
+Open `http://localhost:3005`. The app starts in **Demo** mode so the workflow is visible without keys. Switch to **Live** and press **Collect live** to poll the wired public feeds (FIRMS, USGS, EMSC, GDELT, IODA, NOAA SWPC Kp/Dst, and Open-Meteo surface pressure), or press **Collect live** from Demo mode. The **Tradecraft** tab shows the synthetic shadow-fleet case in Demo mode and the live Kp filter plus any captured snapshots in Live mode. The **Hub** tab shows the Part 3 layer: in Demo it exercises every trigger and cluster with synthetic, labelled records; in Live it is empty where no adapter is wired and lists the gaps. The **Part 4** tab shows the OSS platform reuse slots, the 2026 overrides, skipped sources, scope-boundary stubs, and the 32-row register; both Demo and Live return zero Part 4 records. The **Part 5** tab shows the 5 join patterns, guardrails, 2026 changes, synthetic demo candidates, paid/manual exclusions, shared-spine reuse, and the 23-row register; live mode has no candidates and no records. The **Part 6** tab shows the 7 outbound guards, the 30-minute cadence and retry baseline, the named provider rules, the 24-provider rate-limit registry, usage counters, health, cache, and schema. The **Part 7** tab shows the free proxy modules, rolling baselines, mobile dashboard alerts with the required output tuple and disconfirmation checks, suppressed single-source candidates, recent `proxy_observations`, guardrails, and the 12-row register; Demo has one promoted six-domain cue and one suppressed seismic candidate, while Live is empty until collection runs.
 
 ### Scheduled collection
 
@@ -123,7 +128,7 @@ Copy `.env.example` to `.env`. All values are optional.
 | `ARCHIVEBOX_URL`, `ARCHIVEBOX_API_KEY` | empty | Optional ArchiveBox capture slot; still a stub in v0.4. |
 | `MISP_URL`, `MISP_API_KEY`, `OPENCTI_URL`, `OPENCTI_TOKEN`, `OPENCTI_MISP_CONNECTOR_ID`, `OPENALEPH_URL`, `OPENALEPH_API_KEY`, `ALEPH_PRO_URL`, `ALEPH_PRO_API_KEY`, `GEM_DATA_URL`, `GEM_API_KEY`, `CLIMATE_TRACE_API_KEY`, `COMPANIES_HOUSE_API_KEY`, `CANADA_BODS_URL` | empty | Optional Part 4 platform/registry slots. Setting them marks a slot `configured`; no connector is enabled and no request is sent in v0.4. |
 | `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `SEMANTIC_SCHOLAR_API_KEY`, `NCBI_API_KEY`, `HDX_HAPI_APP_IDENTIFIER`, `RELIEFWEB_APPNAME`, `GREYNOISE_API_KEY`, `PC_SDK_SUBSCRIPTION_KEY`, `OPENSKY_USERNAME`, `OPENSKY_PASSWORD`, `AVIOADSB_API_KEY`, `OTX_API_KEY` | empty | Optional Part 4 free-source keys/contact fields. All Part 4 sources stay disabled stubs in v0.4. |
-| `SAM_GOV_API_KEY`, `EARTHDATA_TOKEN`, `CDSE_TOKEN`, `EIA_API_KEY`, `FAA_NMS_CLIENT_ID`, `FAA_NMS_CLIENT_SECRET`, `SKYLINK_API_KEY`, `TRADE_GOV_CSL_API_KEY`, `OHSOME_API_KEY` | empty | Optional Part 5 free-source slots. Setting them marks a slot `configured`; no connector is enabled and no request is sent in v0.6. EOG, Google Popular Times, and Strava are excluded and have no credential slots. |
+| `SAM_GOV_API_KEY`, `EARTHDATA_TOKEN`, `CDSE_TOKEN`, `EIA_API_KEY`, `FAA_NMS_CLIENT_ID`, `FAA_NMS_CLIENT_SECRET`, `SKYLINK_API_KEY`, `TRADE_GOV_CSL_API_KEY`, `OHSOME_API_KEY` | empty | Optional Part 5 free-source slots. Setting them marks a slot `configured`; no connector is enabled and no request is sent in v0.7. EOG, Google Popular Times, and Strava are excluded and have no credential slots. |
 | `LATTICE_RETRY_BASE_SECONDS`, `LATTICE_MAX_RETRIES`, `LATTICE_CIRCUIT_COOLDOWN_SECONDS` | `2`, `5`, `1800` | Part 6 guard defaults: exponential backoff base, retry cap (5 retries after the first attempt), and circuit cooldown. The 30-minute REST cadence and 1,800-second scheduler floor are not lowered by env. |
 
 ## Data modes
@@ -220,15 +225,27 @@ Full details, access facts, and limits: [docs/part5.md](docs/part5.md).
 | Piece | What it does in v0.6 |
 |---|---|
 | Uniform cadence | Every active REST provider uses 1,800 seconds or greater. The scheduler defaults to 1,800 seconds and floors lower intervals to 1,800. Bulk/delta feeds run once daily (86,400 seconds). |
-| Shared HTTP client | `backend/http_guard.py` exposes `HttpClient.fetch_with_guard(provider, url, params, ttl_s)` and a module-level wrapper. All five wired connectors use it; connector files have no raw HTTP get/fetch calls. |
+| Shared HTTP client | `backend/http_guard.py` exposes `HttpClient.fetch_with_guard(provider, url, params, ttl_s)` and a module-level wrapper. All eight wired connectors use it; connector files have no raw HTTP get/fetch calls. |
 | Local cache (TTL + ETag) | Responses persist in `http_guard_cache` keyed by `(provider, endpoint, params_hash)`. Within TTL the cache is returned without network. Re-checks send `If-None-Match` / `If-Modified-Since`. HTTP 304 reuses stored bytes with `not_modified: true` and zero new payload. |
 | Token bucket | `api_usage_log` has exactly `(provider, window_start, req_count, last_429_at, circuit_open_until)`. Every network attempt, including retries, consumes one token; counters persist across restarts. |
 | Backoff + circuit breaker | On 429/5xx/transport failure, honor `Retry-After`; otherwise sleep `base * 2^attempt + jitter`, up to 5 retries. After the failed loop, pause only that provider for 1,800 seconds and log `circuit_open` in `ingest_health`. |
-| Provider rules | 15 active REST policies at 1,800 s: CourtListener v4, NIST NVD 2.0, OpenSky, adsb.fi, abuse.ch URLhaus v2, NASA FIRMS, GDELT, EIA API v2, UN Comtrade, Climate TRACE, PubMed, Semantic Scholar, plus wired USGS, IODA, and SWPC Kp. 7 bulk/delta policies at 86,400 s: adsb.lol, Trade.gov CSL, UK Sanctions List, FCC ULS, OFAC SDN, FAA Aircraft Registry, CelesTrak. |
+| Provider rules | 17 active REST policies at 1,800 s: CourtListener v4, NIST NVD 2.0, OpenSky, adsb.fi, abuse.ch URLhaus v2, NASA FIRMS, GDELT, EIA API v2, UN Comtrade, Climate TRACE, PubMed, Semantic Scholar, plus wired USGS, IODA, SWPC Kp/Dst, EMSC, and Open-Meteo pressure. 7 bulk/delta policies at 86,400 s: adsb.lol, Trade.gov CSL, UK Sanctions List, FCC ULS, OFAC SDN, FAA Aircraft Registry, CelesTrak. |
 | Fail closed | A missing or invalid rate-limit entry raises `RateLimitConfigError` before any network call. No provider without a valid policy is polled. |
-| Part 6 screen | Hero summary, gaps, 7 guard cards, cadence/retry baseline, provider rules, 22-row registry with health/usage/cache, `api_usage_log`, `ingest_health`, cache stats, and schema. |
+| Part 6 screen | Hero summary, gaps, 7 guard cards, cadence/retry baseline, provider rules, 24-row registry with health/usage/cache, `api_usage_log`, `ingest_health`, cache stats, and schema. |
 
 Full details and limits: [docs/part6.md](docs/part6.md).
+
+## Part 7 cross-domain physical proxy fusion
+
+| Piece | What it does in v0.7 |
+|---|---|
+| Proxy modules | Module 1 (RF/ionospheric): SWPC Kp/Dst context plus a local GNSS scintillation metric; flags localized anomalies without a global storm. Module 2 (acoustic/blast): USGS/EMSC seismic summaries and Open-Meteo 15-minute pressure, wind, and precipitation; flags shallow tremors or pressure spikes absent a weather front. Module 3: fuses flagged anomalies with flight diversions, Part 3 AIS gaps, FIRMS thermal, and GDELT within 50 km / 60 min. |
+| Baseline and threshold | Every reading is logged to `proxy_observations`. Alerts trigger only when a metric deviates `> 2.5σ` from its rolling 30-day prior baseline. Until 14 distinct days accrue, static thresholds are used and the observation is marked `static`. |
+| Corroboration and output | Single-source noise is suppressed. Promotion needs ≥2 independent domains and ≥2 sources aligned within 50 km / 60 min and a passing disconfirmation check. Output: `(timestamp, lat, lon, proxy_sources, confidence_score, disconfirmation_check)`. |
+| Free inputs only | 5 wired, 3 reused, 3 stubs, 1 demo source; all `$0` and waveform-free. Open-Meteo is keyless model pressure (not a local barometer). EMSC is event summaries only. No paid API, raw waveform, restricted telecom, or subsea data. |
+| Part 7 screen | Hero summary, gaps, mobile dashboard alerts with tuple and disconfirmation checks, suppressed candidates, module cards, rolling baselines, alert logic/schema, recent observations, guardrails, and 12-row register. Demo shows one promoted six-domain cue and one suppressed seismic candidate; Live is empty until collection. |
+
+Full details and limits: [docs/part7.md](docs/part7.md).
 
 ## API
 
@@ -244,7 +261,8 @@ Full details and limits: [docs/part6.md](docs/part6.md).
 | `GET` | `/api/hub?mode=demo\|live` | Part 3 payload: provenance, vertical items, hard gaps, connector stubs, register, ER clusters, AIS gate, triggers, analyst queue, timeline, ops, gaps, and caveats. |
 | `GET` | `/api/part4?mode=demo\|live` | Part 4 payload: shared-spine reuse, OSS platform slots, 32-row register, 2026 overrides, skipped sources, scope-boundary stubs, gaps, and caveats. |
 | `GET` | `/api/part5?mode=demo\|live` | Part 5 payload: 23-row register, 3 excluded sources, 5 join patterns, evaluated candidates, guardrails, 2026 changes, shared-spine reuse, gaps, and caveats. |
-| `GET` | `/api/part6?mode=demo\|live` | Part 6 payload: 22 provider policies, cap/cadence settings, guardrails, usage log, health, cache stats, schema, gaps, and caveats. |
+| `GET` | `/api/part6?mode=demo\|live` | Part 6 payload: 24 provider policies, cap/cadence settings, guardrails, usage log, health, cache stats, schema, gaps, and caveats. |
+| `GET` | `/api/part7?mode=demo\|live` | Part 7 payload: modules, thresholds, 12-row register, rolling baselines, observations, promoted alerts, suppressed candidates, disconfirmation checks, schema, gaps, and caveats. |
 | `POST` | `/api/entity-resolution/run?mode=demo\|live` | Re-run Splink ER. Live mode builds profiles only from real stored entities and stays empty when none exist. |
 | `POST` | `/api/analyst/queue/{item_id}/feedback?mode=demo\|live` | Save PIR feedback (`useful`, `false_positive`, or `gap`) with an optional note. |
 | `POST` | `/api/snapshots?mode=live` | Capture a snapshot from `url` and/or supplied `text`; returns 201 with SHA-256 and verification. |
@@ -261,7 +279,7 @@ Interactive API docs are at `/docs` when the server is running.
 .venv/bin/pytest -q
 ```
 
-Current result: **82 passed** (35 prior + 19 Part 3 + 8 Part 4 + 8 Part 5 + 12 Part 6). Tests use an isolated temporary SQLite database. Connector HTTP calls are stubbed, so the suite does not touch the network.
+Current result: **93 passed** (35 prior + 19 Part 3 + 8 Part 4 + 8 Part 5 + 12 Part 6 + 11 Part 7). Tests use an isolated temporary SQLite database. Connector HTTP calls are stubbed, so the suite does not touch the network.
 
 ## Project layout
 
@@ -294,12 +312,16 @@ backend/
   http_guard.py    shared outbound guard: cadence, cache, bucket, retries, circuit
   part6_config.py  Part 6 provider policies, guardrails, and schema map
   part6.py         Part 6 guard status payload
+  part7_config.py  Part 7 modules, metrics, thresholds, source register, guardrails, schema
+  part7_engine.py  rolling/static baselines, disconfirmation checks, 50 km / 60 min fusion
+  part7_seed.py    synthetic Part 7 baseline and demo anomalies
+  part7.py         proxy observation logging, analysis runner, Part 7 payload
   snapshots.py     URL/text capture, SHA-256, SSRF checks
   ingest.py        live job, overview assembly, data gaps
   brief.py         typed HTML sections + Markdown brief
   main.py          FastAPI app and static console
   scheduler.py     separate collection loop
-  connectors/      FIRMS, USGS, GDELT, IODA, SWPC
+  connectors/      FIRMS, USGS, EMSC, GDELT, IODA, SWPC Kp, SWPC Dst, Open-Meteo pressure
 frontend/
   index.html       console shell
   styles.css       interface and print styles
@@ -307,7 +329,7 @@ frontend/
   vendor/leaflet/  vendored Leaflet 1.9.4
   assets/fonts/    vendored Manrope, IBM Plex Mono, Instrument Serif
 tests/             unit and API tests (no network)
-docs/              architecture, multi-INT tradecraft, Part 3 hub, Part 4 additions, Part 5 mosaic, Part 6 cadence, software mapping, data sources, handling rules
+docs/              architecture, multi-INT tradecraft, Part 3 hub, Part 4 additions, Part 5 mosaic, Part 6 cadence, Part 7 proxy fusion, software mapping, data sources, handling rules
 data/              SQLite database (gitignored)
 ```
 
@@ -323,7 +345,8 @@ data/              SQLite database (gitignored)
 - **Part 3 makes hard gaps visible, not filled.** Only the built-in snapshot SHA-256 is wired from the 44-row Part 3 register. CourtListener, LegiScan, eCFR, ransomware.live, CISA KEV, NVD, USACE LPMS, USGS WDFN, Comtrade/Census, FCC ULS, USPTO, MEDINT, grid/hydro, and forensic pipelines are stubs or reference-only. No live AIS, gpsjam, SAR/optical scene, paid CAI, or commercial imagery is polled; the AIS gate runs on synthetic demo track points only. No C2PA validation is executed. The Kpler 36.3% figure is cited from the spec and was not independently verified here. Splink priors are judgment values, not calibrated probabilities, and EM is optional/unstable on tiny data.
 - **Part 4 reuses platforms; it does not connect them.** All 30 Part 4 stubs and 2 reference rows return zero records. MISP, OpenCTI, OpenAleph, OCCRP Aleph Pro, GEM, and Climate TRACE are described, not installed or bundled. Free-source quotas and licences are recorded from the spec and were not independently verified against provider sites. No ADS-B provider, patent API, corporate registry, network-exposure API, or Planetary Computer STAC query is polled. No paid commercial feed, proprietary internal telemetry, or automated strategic intent is accepted or mocked.
 - **Part 5 runs only synthetic demo joins.** All 23 Part 5 slots return zero records; 0 are polled. EOG VNF/VBD, Google Popular Times, and Strava Global Heatmap are excluded from automated polling and never scraped, bought, or mocked. The 10 demo candidates are synthetic review drills; promotion does not write Part 1 alerts or Part 2 claims and never asserts intent. Free-source quotas, 2026 changes, and licences are recorded from the spec and were not independently verified against provider sites. No provider API, Earthdata/CDSE/TEMPO/Black Marble download, NGA/FAA query, or ohsome conversion is executed.
-- **Part 6 paces all wired outbound calls but wires no new provider.** The 5 existing live connectors use the guard; the 17 other policy rows are configuration for future adapters and send no request. Provider quotas and practical limits were taken from the Part 6 specification and were not independently verified against provider sites. The guard enforces cadence before every network attempt, including manual **Collect live** presses; a repeat inside 30 minutes uses the cache. Snapshot URL capture remains a manual evidence path with its own SSRF checks.
+- **Part 6 paces all wired outbound calls; Part 7 wires three new free connectors.** Eight live connectors use the guard across 7 wired policy rows (SWPC Kp and Dst share one); the 17 other policy rows are configuration for future adapters and send no request. Provider quotas and practical limits were taken from the Part 6 specification and were not independently verified against provider sites. The guard enforces cadence before every network attempt, including manual **Collect live** presses; a repeat inside 30 minutes uses the cache. Snapshot URL capture remains a manual evidence path with its own SSRF checks.
+- **Part 7 is a free-tier proxy fusion layer, not a sensor feed.** Local GNSS/ionospheric summaries (IGS/EPOS), OpenSky flight diversions, adsb.fi flight diversions, and live AIS polls remain stubs or reused empty tables; live local RF, flight, and maritime coverage stays a documented gap. Open-Meteo surface pressure is gridded model output, not a local barometer. GDELT has no point geometry, so a GDELT match is AOI-scoped and time-window only. No paid API, raw high-frequency waveform, restricted telecom, or subsea data is ingested. Promoted cues are collection leads, not confirmation of an explosion, jamming, radar interference, or attack. Live network behaviour was not independently verified here; tests stub HTTP.
 - Kp suppression is implemented and shown, but no GNSS-jamming or RIPE Atlas cue connector exists yet to be suppressed. Ground route scoring and the MASINT ACH queue report missing inputs only.
 - Snapshots block private destinations, but the API has no authentication. Personal data in `Person` entities or claims needs a lawful basis, minimisation, retention, and redaction controls before real use.
 - No authentication, multi-user support, or database migrations are included. Do not expose the app directly to the public internet.
@@ -341,6 +364,7 @@ data/              SQLite database (gitignored)
 - **Part 4 platforms and sources:** MISP is AGPLv3 (v2.5); OpenCTI is Apache 2.0; OpenAleph, OCCRP Aleph Pro, GEM, Climate TRACE, and every Part 4 source have their own terms recorded in [docs/part4.md](docs/part4.md). UK Companies House is OGL v3.0; adsb.lol daily archives are ODbL 1.0; OpenSky Network and adsb.fi are non-commercial/personal; AvioADSB has its own terms. OpenCorporates, ADS-B Exchange, airplanes.live, and PatentsView are skipped. None of these platforms or feeds is bundled, polled, or licensed by this repository; keyless access is not a licence for every use.
 - **Part 5 sources:** TED notices require citation to TED / © EU under Decision 2011/833/EU; UK Find a Tender is OGL v3.0; Sentinel-5P is CC BY-SA 3.0 IGO; NGA MSI carries the 10 U.S.C. 456/425 disclaimer; OurAirports is public domain; SkyLink Free is non-commercial; ohsome/OSM data is ODbL with attribution; US government sources are public data with their agency terms; EOG, Google Popular Times, and Strava are excluded and not licensed here. Each of the 23 rows in [docs/part5.md](docs/part5.md) and the Part 5 register states its status, access, and licence; keyless access is not a licence for every use.
 - **Part 6 guard cache:** cached provider responses remain subject to each provider's terms. The cache stores response bytes and ETag/Last-Modified values in SQLite. The guard paces calls; it does not grant a licence.
+- **Part 7 free feeds:** NOAA SWPC Kp/Dst are NOAA open data; USGS is U.S. government public data; EMSC public seismic data requires citation to EMSC; Open-Meteo free non-commercial API requires attribution; NASA FIRMS and GDELT retain their Part 1 terms. IGS/EPOS, OpenSky, and adsb.fi are stubs only and not polled; verify their terms before wiring. Part 7 demo readings are synthetic and must not be presented as live reporting.
 - **Demo signals and the demo shadow-fleet case are synthetic** and must never be presented as live reporting.
 
 More detail: [docs/data-sources.md](docs/data-sources.md), [docs/data-handling.md](docs/data-handling.md), and [docs/multi-int.md](docs/multi-int.md).

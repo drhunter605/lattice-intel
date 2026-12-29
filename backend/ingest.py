@@ -13,7 +13,16 @@ from .config import (
     TECTONIC_SEISMIC_WEIGHT,
     source_name,
 )
-from .connectors import fetch_firms, fetch_gdelt, fetch_ioda, fetch_swpc_kp, fetch_usgs
+from .connectors import (
+    fetch_baro_pressure,
+    fetch_emsc,
+    fetch_firms,
+    fetch_gdelt,
+    fetch_ioda,
+    fetch_swpc_dst,
+    fetch_swpc_kp,
+    fetch_usgs,
+)
 from .connectors.base import ConnectorResult
 from .http_guard import HttpClient, USER_AGENT
 from .db import (
@@ -31,15 +40,19 @@ from .db import (
 )
 from .normalize import from_iso, to_iso, utcnow
 from .ops import record_connector_ops
+from .part7 import log_connector_proxy_observations, run_part7_analysis
 from .scoring import build_alerts_from_events
 from .seed import seed_demo_if_needed
 
 CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] = [
     ("firms_viirs", fetch_firms),
     ("usgs_quake", fetch_usgs),
+    ("emsc_quake", fetch_emsc),
     ("gdelt_doc", fetch_gdelt),
     ("ioda", fetch_ioda),
     ("swpc_kp", fetch_swpc_kp),
+    ("swpc_dst", fetch_swpc_dst),
+    ("baro_pressure", fetch_baro_pressure),
 ]
 
 def _rebuild_alerts(dataset: str, now: datetime) -> list[dict[str, Any]]:
@@ -54,6 +67,7 @@ def run_live_ingest() -> dict[str, Any]:
     init_db()
     now = utcnow()
     results: list[dict[str, Any]] = []
+    proxy_logged = 0
     with HttpClient() as client:
         for source, fetch in CONNECTORS:
             started = utcnow()
@@ -68,6 +82,13 @@ def run_live_ingest() -> dict[str, Any]:
             stored = 0
             if result.status == "ok" and result.events:
                 stored = upsert_events("live", result.events, now)
+            if result.status == "ok":
+                try:
+                    logged = log_connector_proxy_observations("live", source, result, now)
+                    proxy_logged += len(logged)
+                except Exception:
+                    # Proxy logging must not stop the PIR event loop.
+                    pass
             raw_observed_at: datetime | None = None
             if source == "swpc_kp" and result.status == "ok" and result.data:
                 kp_observed = now
@@ -126,12 +147,22 @@ def run_live_ingest() -> dict[str, Any]:
     prune_events("live", older_than_days=7, now=now)
     alerts = _rebuild_alerts("live", now)
     multi = sum(1 for alert in alerts if alert["tier"] == "multi-source")
+    try:
+        part7_result = run_part7_analysis("live", now=now)
+        proxy_alerts = len(part7_result["promoted_alerts"])
+        proxy_suppressed = len(part7_result["suppressed_alerts"])
+    except Exception:
+        proxy_alerts = 0
+        proxy_suppressed = 0
     return {
         "finished_at": to_iso(utcnow()),
         "connectors": results,
         "events_24h": len(list_events("live", since_hours=PIR["lookback_hours"], now=now)),
         "alerts": len(alerts),
         "multi_source_alerts": multi,
+        "proxy_observations_logged": proxy_logged,
+        "proxy_alerts": proxy_alerts,
+        "proxy_suppressed": proxy_suppressed,
     }
 
 
@@ -144,7 +175,7 @@ def _build_data_gaps(mode: str, runs: list[dict[str, Any]]) -> list[str]:
         )
         gaps.append(
             "Cloudflare Radar, adsb.lol, CelesTrak, Copernicus imagery, and ACLED/UCDP "
-            "are reference-only in v0.6 and are not in the PIR-01 trigger loop. "
+            "are reference-only in v0.7 and are not in the PIR-01 trigger loop. "
             "Outbound polls use the Part 6 guard at a 30-minute baseline."
         )
         return gaps

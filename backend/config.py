@@ -163,6 +163,22 @@ SOURCE_CATALOG = [
         ),
     },
     {
+        "id": "emsc_quake",
+        "name": "EMSC Seismic Portal",
+        "feed": "FDSN event query (GeoJSON)",
+        "category": "seismic",
+        "role": "Seismic event summary cross-check",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min",
+        "license": "EMSC public seismic data; cite EMSC",
+        "url": "https://www.seismicportal.eu/",
+        "note": (
+            "Added by Part 7. Event summaries only: magnitude, depth and location. "
+            "No waveform or station data is requested."
+        ),
+    },
+    {
         "id": "gdelt_doc",
         "name": "GDELT DOC 2.0",
         "feed": "Article list API",

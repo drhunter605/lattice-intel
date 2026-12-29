@@ -63,12 +63,14 @@ flowchart LR
 | Part 5 config and stubs | `backend/part5_config.py`, `backend/part5_adapters.py` | 23-row Part 5 register, 5 join patterns, guardrail constants, 2026 changes, source stubs, paid/manual exclusions, and the zero-record guard. |
 | Part 5 mosaic | `backend/part5.py`, `backend/part5_seed.py` | Cross-plane join evaluator, orthogonal gate, mundane-cause filter, entity-scope filter, synthetic demo candidates, and shared-spine reuse payload. No Part 5 source is polled. |
 | Part 6 outbound guard | `backend/http_guard.py` | Single `HttpClient.fetch_with_guard(provider, url, params, ttl_s)` wrapper: 30-minute cadence, tuple-keyed TTL + ETag cache, persistent token bucket, Retry-After/backoff, circuit breaker, and fail-closed provider config. |
-| Part 6 config and payload | `backend/part6_config.py`, `backend/part6.py` | 22 provider policies (15 REST, 7 bulk/delta), guardrail descriptions, schema map, and the `/api/part6` status payload merged with SQLite guard state. |
+| Part 6 config and payload | `backend/part6_config.py`, `backend/part6.py` | 24 provider policies (17 REST, 7 bulk/delta), guardrail descriptions, schema map, and the `/api/part6` status payload merged with SQLite guard state. |
+| Part 7 config and connectors | `backend/part7_config.py`, `backend/connectors/emsc.py`, `baro.py`, `swpc_dst.py` | Proxy modules, domains, metrics, static thresholds, 12-source free register, 6 guardrails, schema map, and three guarded keyless connectors. |
+| Part 7 engine and payload | `backend/part7_engine.py`, `backend/part7.py`, `backend/part7_seed.py` | Rolling/static baseline evaluation, Kp/Dst and weather-front state, 50 km / 60 min fusion, disconfirmation checks, confidence score, alert output, synthetic demo seed, and `/api/part7` payload. |
 | Snapshots | `backend/snapshots.py` | Capture supplied text or a public URL, hash bytes with SHA-256, store the BLOB, block non-public hosts and unsafe redirects, cap at 5 MB. |
 | Brief | `backend/brief.py` | Turn an overview into typed sections plus a Markdown rendition. |
 | Scheduler | `backend/scheduler.py` | Separate process. `--once` or an interval loop. |
 | API | `backend/main.py` | Read endpoints, synchronous ingest endpoint, and static frontend hosting. |
-| Frontend | `frontend/` | Leaflet map, layer controls, alert cards, evidence view, brief, Tradecraft view, Hub view, Part 4 view, Part 5 view, Part 6 view, method view. |
+| Frontend | `frontend/` | Leaflet map, layer controls, alert cards, evidence view, brief, Tradecraft view, Hub view, Part 4 view, Part 5 view, Part 6 view, Part 7 view, method view. |
 
 ## PIR-01
 
@@ -194,6 +196,8 @@ The hash is an eight-character SHA-1 prefix of the sorted member event IDs. It i
 | `snapshots` | SHA-256 key, URL, capture time, HTTP status, content type, bytes, title, official status, forgeability, and raw content BLOB. |
 | `ach_cases` | Case title, question, hypothesis JSON, and creation time. |
 | `environment_state` | Typed environmental state per dataset; `kp` holds the current Kp value, time, source, and message. |
+| `proxy_observations` | Part 7 proxy readings per dataset: module, domain, source, metric, value, unit, location, observed time, role, baseline statistics/mode, anomaly flag, raw JSON, synthetic flag. |
+| `proxy_alerts` | Part 7 candidates per dataset: timestamp, location, sources, domains, confidence score, disconfirmation check JSON, summary, status, anchor, z-score, created time, synthetic flag. |
 
 SQLite runs in WAL mode. Live events older than seven days are pruned during each live run. Part 2 tables are never pruned automatically. The demo re-seed check also verifies that tradecraft rows exist, so a Part 1 database upgrades on startup.
 

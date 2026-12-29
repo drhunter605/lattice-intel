@@ -15,7 +15,7 @@ The **Part 4** register has 32 rows across 11 modules: 30 stubs and 2 reference 
 
 The **Part 5** register has 23 rows across 6 modules: 21 stubs, 1 manual web form (FCC ELS/EAS), and 1 reference rule watch (BIS 50% rule). No Part 5 source is polled in v0.5. EOG VNF/VBD, Google Popular Times, and Strava Global Heatmap are excluded from automated polling. Per-source access facts, 5 join patterns, and guardrails are in [part5.md](part5.md).
 
-**Part 6** adds no source rows. It changes outbound pacing: every wired connector now runs through one guarded HTTP client at a 30-minute baseline, and 22 provider policies describe the active REST and bulk/delta cadence. All 5 wired connectors and the 17 policy-only providers are listed in [part6.md](part6.md).
+**Part 6** adds no source rows. It changes outbound pacing: every wired connector now runs through one guarded HTTP client at a 30-minute baseline. **Part 7** wires three new keyless $0 connectors (`emsc_quake`, `open_meteo_pressure`, `swpc_dst`) and adds a 12-row proxy register: 5 wired, 3 reused, 3 stubs, and 1 synthetic demo source. Part 6 now has **24 provider policies** (17 REST, 7 bulk/delta); 8 live connectors use the guard across 7 wired policy rows, and the other 17 policy rows are configuration for future adapters. See [part6.md](part6.md) and [part7.md](part7.md).
 
 - **Reddit Data API:** skipped for new builds. No Reddit adapter or stub is included.
 - **Optional TOS-compliant stubs:** Bluesky AT Protocol, Telegram, Mastodon, Discord, TikTok, X, and ArchiveBox. Disabled by default; no request is made. Access tiers and quotas must be verified per platform before enabling.
@@ -32,6 +32,9 @@ The **Part 5** register has 23 rows across 6 modules: 21 stubs, 1 manual web for
 | GDELT DOC 2.0 | Narrative velocity / wire activity (`news`) | `backend/connectors/gdelt.py` | `api.gdeltproject.org/api/v2/doc/doc`, article list mode | None | 30-min guard cadence; Retry-After/backoff handled centrally | Query defaults to Hormuz / Bandar Abbas / Gulf of Oman plus maritime-security terms; 24 h timespan, up to 40 records, sorted by hybrid relevance. Default URL dedupe. Retries once after 6 s on HTTP 429. All items are **AOI-scoped** with no point geometry and count as one source regardless of article count. |
 | Georgia Tech IODA | Internet disruption proxy (`outage`) | `backend/connectors/ioda.py` | `api.ioda.inetintel.cc.gatech.edu/v2/outages/events` | None | 30-min guard cadence; 3 country requests per cycle; last 24 h on each run | Queries country entities `IRN`, `ARE`, `OMN`; keeps country-level events only and drops `geoasn` children. Country scope has no point geometry, so these are **AOI-scoped** signals. |
 | NOAA SWPC planetary K index | Space weather / GNSS filter | `backend/connectors/swpc.py` | `services.swpc.noaa.gov/json/planetary_k_index_1m.json` | None | 30-min guard cadence; latest row on each run | Global Kp, not an AOI point. Prefers `estimated_kp`, then `kp_index`. Stored as `environment_state` (`kind = 'kp'`), not as an event. Fresh Kp >= 5 or age > 3600 s is shown on the Tradecraft screen; a fresh storm sets the suppression filter, a stale value does not. Kp never confirms jamming. |
+| NOAA SWPC Kyoto Dst | Global geomagnetic context (Part 7) | `backend/connectors/swpc_dst.py` | SWPC Kyoto Dst JSON | None | 30-min guard cadence under the shared `swpc_kp` policy | Global context row in `proxy_observations`, not an alert source. Dst <= -50 nT counts as a global storm and suppresses RF anomalies. Stored as Dst and Kp context; no waveform. |
+| EMSC Seismic Portal | Seismic / acoustic proxy (Part 7) | `backend/connectors/emsc.py` | EMSC FDSN event query JSON | None | 30-min guard cadence; event summaries only | Shallow earthquake summaries inside the AOI. No waveform or station data. Fed into `proxy_observations` for baseline and cross-domain correlation. |
+| Open-Meteo surface pressure | Barometric pressure proxy (Part 7) | `backend/connectors/baro.py` | Open-Meteo 15-minute surface pressure, wind speed, precipitation | None | 30-min guard cadence; AOI stations | Keyless $0 gridded **model output**, not a local barometer. Logged to `proxy_observations`; weather-front context uses wind and precipitation when present. Chosen over NOAA NWS (US-only) and OpenWeather (free tier needs a key). |
 
 ### What a live run actually queries
 
@@ -39,7 +42,9 @@ The **Part 5** register has 23 rows across 6 modules: 21 stubs, 1 manual web for
 - **USGS:** bbox 24-28 N, 54-59 E, start = now - 24 h, end = now, `minmagnitude=2.5`, `limit=50`.
 - **GDELT:** `query=GDELT_QUERY`, `mode=artlist`, `maxrecords=40`, `format=json`, `timespan=24h`, `sort=hybridrel`.
 - **IODA:** `from` = now - 24 h, `until` = now, `entityType=country`, `entityCode` in `IRN, ARE, OMN`, `limit=20` each.
-- **SWPC:** `https://services.swpc.noaa.gov/json/planetary_k_index_1m.json`; the newest row at or near now is stored as Kp state for the live dataset.
+- **SWPC:** `https://services.swpc.noaa.gov/json/planetary_k_index_1m.json`; the newest row at or near now is stored as Kp state for the live dataset. Part 7 also polls Kyoto Dst under the same provider policy and logs both Kp and Dst as context observations.
+- **EMSC:** keyless FDSN event query for AOI seismic summaries; events are normalized and logged to `proxy_observations` as seismic readings. No waveforms.
+- **Open-Meteo:** keyless 15-minute surface pressure, wind speed, and precipitation for AOI stations; logged to `proxy_observations` as pressure readings.
 
 ## Reference sources (not polled)
 
@@ -72,7 +77,9 @@ The Part 2 register in [multi-int.md](multi-int.md) lists the maritime, space, g
 - **NASA FIRMS:** NASA open data. Link to the FIRMS map in evidence rows; follow NASA attribution guidance.
 - **USGS:** public domain as a U.S. government work. Link to the USGS event page.
 - **IODA:** open research data from Georgia Tech. Link to the IODA dashboard.
-- **NOAA SWPC:** NOAA open data. Link to the SWPC planetary K index page; do not present Kp as proof of jamming.
+- **NOAA SWPC:** NOAA open data. Link to the SWPC planetary K index page; do not present Kp or Dst as proof of jamming.
+- **EMSC:** public seismic data; cite EMSC. Event summaries only, no waveforms.
+- **Open-Meteo:** free non-commercial API; attribution required. Pressure values are model output, not a local barometer.
 - **Part 2 register:** non-commercial and citation rules apply to GFW (non-commercial, cite), Vantor (CC BY-NC 4.0), and ICIJ (ODbL / CC BY-SA, cite ICIJ). Umbra and Wyvern are CC BY 4.0; GLEIF and Safecast are CC0; OFAC and US government records are public domain; WorldCover is CC BY 4.0. These sources are not polled in v0.2.
 - **Map tiles:** Esri World Imagery. The Leaflet control shows Esri attribution. Review Esri's terms before public or high-volume use; a self-hosted or offline map is not included.
 - **Vendored frontend code:** Leaflet 1.9.4 (BSD-2-Clause); Manrope, IBM Plex Mono, and Instrument Serif (SIL OFL 1.1).

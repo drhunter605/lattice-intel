@@ -90,13 +90,23 @@ The build spec maps classified software layers to open-source replacements. This
 | Area | Rule | Status in v0.6 |
 |---|---|---|
 | Uniform cadence | Active REST polling at 30 minutes or greater; never faster unless a bulk/delta drop | **Included.** Scheduler default and floor are 1,800 seconds. |
-| Shared HTTP client | `HttpClient.fetch_with_guard(provider, url, params, ttl_s)` used by every adapter; no raw connector HTTP calls | **Included.** FIRMS, USGS, GDELT, IODA, and SWPC use the guard. |
+| Shared HTTP client | `HttpClient.fetch_with_guard(provider, url, params, ttl_s)` used by every adapter; no raw connector HTTP calls | **Included.** FIRMS, USGS, EMSC, GDELT, IODA, SWPC Kp/Dst, and Open-Meteo pressure use the guard (8 connectors across 7 wired policy rows). |
 | Local caching | TTL + ETag/Last-Modified keyed by `(provider, endpoint, params_hash)`; 304 is a zero-payload cache hit | **Included.** SQLite `http_guard_cache` and `http_guard_state`. |
 | Token bucket | Per-provider fixed window persisted across restarts | **Included.** `api_usage_log` with `provider`, `window_start`, `req_count`, `last_429_at`, `circuit_open_until`. |
 | Backoff and circuit breaker | Honor Retry-After; else base * 2^attempt + jitter; max 5 retries; one failed loop opens a 30-minute provider circuit | **Included.** Circuit status is logged to `ingest_health`; other providers continue. |
 | Bulk / delta preference | Daily bulk/delta feeds for adsb.lol, Trade.gov CSL, UK Sanctions List, FCC ULS, OFAC SDN, FAA Aircraft Registry, CelesTrak | **Policy only.** 7 bulk/delta rows at 86,400 s; no bulk job is wired. |
-| Named active REST rules | CourtListener v4, NVD 2.0, OpenSky, adsb.fi, URLhaus v2, FIRMS, GDELT, EIA v2, UN Comtrade, Climate TRACE, PubMed, Semantic Scholar | **Policy rows.** FIRMS and GDELT are wired; the other 10 are stubs at 1,800 s. |
+| Named active REST rules | CourtListener v4, NVD 2.0, OpenSky, adsb.fi, URLhaus v2, FIRMS, GDELT, EIA v2, UN Comtrade, Climate TRACE, PubMed, Semantic Scholar, EMSC, Open-Meteo | **Policy rows.** FIRMS, GDELT, USGS, IODA, SWPC Kp/Dst, EMSC, and Open-Meteo are wired; the other REST rows are stubs at 1,800 s. Total: 24 policies (17 REST, 7 bulk/delta). |
 | Fail closed | Missing rate-limit config refuses to poll | **Included.** Raises `RateLimitConfigError` before network; no provider is contacted. |
+
+## Part 7 physical proxy coverage (v0.7)
+
+| Area | Sources named in Part 7 | Status in v0.7 |
+|---|---|---|
+| Ionospheric / RF disturbance | NOAA SWPC Kp and Kyoto Dst; EPOS/IGS hourly local summary | **Kp/Dst wired** as global storm context; **IGS/EPOS stub** (no keyless endpoint wired). Local GNSS scintillation metric exists in the engine and demo; live local RF coverage is a gap. |
+| Acoustic / blast detection | USGS and EMSC seismic summaries; Open-Meteo 15-minute surface pressure, wind, precipitation | **Wired, guarded, $0.** Event summaries and gridded model pressure only; no waveforms. NOAA NWS (US-only) and OpenWeather (needs key) are not used. |
+| Cross-domain fusion | Part 3 AIS gate, NASA FIRMS, GDELT DOC 2.0; OpenSky, adsb.fi | **Reused/read-only** for AIS, FIRMS, GDELT; **flight-diversion slots are stubs**. 50 km / 60 min alignment, ≥2 independent domains and ≥2 sources. |
+| Baseline and alert logic | `proxy_observations`, `proxy_alerts`, rolling 30-day baseline | **Included.** `> 2.5σ` trigger; static thresholds until 14 distinct days; disconfirmation checks; suppressed single-source noise; output tuple required by the spec. |
+| Part 7 screen | 3 modules, 12-row register, baselines, observations, alerts, suppressed candidates, guardrails, schema | **Included.** Demo has one promoted six-domain cue and one suppressed seismic candidate; Live stays empty until guarded collection logs readings. |
 
 ## Why the new UI and not ODIN / ATAK?
 
@@ -118,4 +128,4 @@ The spec allows ODIN, TAK, or a lightweight web map. A browser console was chose
 
 ## Licensing of external tools
 
-LATTICE's own code is MIT. Tools listed above are not distributed here, so their licenses do not apply to this repository. If you integrate them, review their current terms: for example, ODIN is AGPL-3.0 per the spec, Neo4j Community has its own license, and Mattermost, Matrix, QGIS, SIERRA, and Maltego each have separate terms. Source-data terms are in [data-sources.md](data-sources.md); Part 2 source access and licences (GFW non-commercial, Vantor CC BY-NC 4.0, ICIJ ODbL / CC BY-SA, Umbra and Wyvern CC BY 4.0, GLEIF and Safecast CC0, OFAC public domain) are in [multi-int.md](multi-int.md); Part 3 access, licences, and proxy rules are in [part3-hub.md](part3-hub.md); Part 4 platform reuse, source quotas, licences, and scope rules are in [part4.md](part4.md); Part 5 source access facts, exclusions, join patterns, and guardrails are in [part5.md](part5.md); Part 6 provider policies, guard rules, and schema are in [part6.md](part6.md).
+LATTICE's own code is MIT. Tools listed above are not distributed here, so their licenses do not apply to this repository. If you integrate them, review their current terms: for example, ODIN is AGPL-3.0 per the spec, Neo4j Community has its own license, and Mattermost, Matrix, QGIS, SIERRA, and Maltego each have separate terms. Source-data terms are in [data-sources.md](data-sources.md); Part 2 source access and licences (GFW non-commercial, Vantor CC BY-NC 4.0, ICIJ ODbL / CC BY-SA, Umbra and Wyvern CC BY 4.0, GLEIF and Safecast CC0, OFAC public domain) are in [multi-int.md](multi-int.md); Part 3 access, licences, and proxy rules are in [part3-hub.md](part3-hub.md); Part 4 platform reuse, source quotas, licences, and scope rules are in [part4.md](part4.md); Part 5 source access facts, exclusions, join patterns, and guardrails are in [part5.md](part5.md); Part 6 provider policies, guard rules, and schema are in [part6.md](part6.md); Part 7 free-proxy modules, baselines, alert tuple, and limits are in [part7.md](part7.md).

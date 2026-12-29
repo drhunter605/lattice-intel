@@ -39,6 +39,10 @@
     part6Mode: null,
     part6Loading: false,
     part6Error: null,
+    part7: null,
+    part7Mode: null,
+    part7Loading: false,
+    part7Error: null,
     layers: { alerts: true, thermal: true, seismic: true, news: true, outage: true, aoi: true, places: true },
     layerPanelOpen: false,
     toastTimer: null,
@@ -1891,6 +1895,245 @@
     }
   }
 
+  function p7Tone(status) {
+    if (['promoted', 'pass', 'ok', 'wired', 'reused', 'rolling'].includes(status)) return 'acid';
+    if (['suppressed', 'fail', 'static', 'stub'].includes(status)) return 'amber';
+    return 'idle';
+  }
+
+  function p7When(value) {
+    if (!value) return '—';
+    return fmtDayTime(value);
+  }
+
+  function p7DomainLabel(p, id) {
+    const meta = (p && p.domains) || {};
+    return (meta[id] && meta[id].label) || id;
+  }
+
+  function part7HeroHtml(p) {
+    const s = p.summary || {};
+    const stats = [
+      [s.promoted_alerts ?? 0, 'Promoted alerts'],
+      [s.suppressed_alerts ?? 0, 'Suppressed noise'],
+      [s.anomalies_flagged ?? 0, 'Anomalies flagged'],
+      [s.baseline_ready ?? 0, 'Baselines ready'],
+      [s.wired_sources ?? 0, 'Wired sources'],
+    ];
+    return `<header class="hub-hero">
+      <div class="hub-hero-main">
+        <span class="eyebrow">PART 7 / CROSS-DOMAIN PHYSICAL PROXY FUSION / ${p.mode === 'demo' ? 'DEMO VIEW' : 'LIVE LOCAL STATE'}</span>
+        <h1>Two domains, <em>or it stays noise.</em></h1>
+        <p>Free public proxy feeds at a 30-minute guarded cadence. Every reading enters <code>proxy_observations</code> for a rolling 30-day baseline. A metric triggers only above ${esc(s.sigma_threshold ?? 2.5)} sigma (static thresholds before 14 days). Single-source noise stays suppressed; a mobile dashboard alert needs 2 or more independent domains within 50 km and 60 minutes. Strictly $0 public data: no paid API, raw waveform, restricted telecom or subsea feed.</p>
+      </div>
+      <div class="hub-hero-stats">${stats.map(([value, label]) => `<div class="hub-stat"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join('')}</div>
+    </header>`;
+  }
+
+  function part7AlertCardHtml(p, alert) {
+    const check = alert.disconfirmation_check || {};
+    const checks = check.checks || [];
+    const contributors = alert.contributors || [];
+    const checkRows = checks.map((row) => {
+      const tone = row.pass === false ? 'is-fail' : row.pass === true ? 'is-pass' : 'is-na';
+      const label = row.pass === false ? 'FAIL' : row.pass === true ? 'PASS' : 'N/A';
+      return `<li class="p7-check ${tone}"><b>${label}</b><span><strong>${esc(row.label)}</strong> ${esc(row.detail)}</span></li>`;
+    }).join('');
+    const contributorRows = contributors.map((c) => {
+      const bits = [p7DomainLabel(p, c.domain), c.metric, c.value != null ? `${c.value}${c.unit ? ` ${c.unit}` : ''}` : '', c.distance_km != null ? `${c.distance_km} km` : '', c.time_gap_minutes != null ? `${c.time_gap_minutes} min` : '', c.z_score != null ? `z ${c.z_score}` : ''].filter(Boolean);
+      return `<div><strong>${esc(c.source)}</strong><span>${esc(bits.join(' · '))}${c.synthetic ? ' · synthetic' : ''}</span></div>`;
+    }).join('');
+    return `<article class="p7-alert">
+      <div class="p7-alert-head">
+        <div><span class="eyebrow">MOBILE DASHBOARD ALERT / ${esc((alert.domains || []).length)} INDEPENDENT DOMAINS</span><h3>${esc(alert.summary)}</h3></div>
+        <div class="p7-score"><strong>${esc(alert.confidence_score)}</strong><span>confidence</span></div>
+      </div>
+      <div class="p7-tuple">
+        <div><span>timestamp</span><b>${esc(p7When(alert.timestamp))}</b></div>
+        <div><span>lat / lon</span><b>${esc(Number(alert.lat).toFixed(3))}, ${esc(Number(alert.lon).toFixed(3))}</b></div>
+        <div><span>confidence_score</span><b>${esc(alert.confidence_score)}</b></div>
+        <div><span>disconfirmation_check</span><b>${esc(check.overall || '')}</b></div>
+      </div>
+      <div class="p7-sources"><span class="p7-label">proxy_sources</span>${(alert.proxy_sources || []).map((source) => `<span class="p5-key">${esc(source)}</span>`).join('')}</div>
+      <div class="p7-domainrow">${(alert.domains || []).map((domain) => hubChip(p7DomainLabel(p, domain), 'idle')).join('')}</div>
+      <div class="p7-contributors">${contributorRows}</div>
+      <details class="hub-details"><summary>Disconfirmation check (${checks.length})</summary><ul class="p7-checks">${checkRows}</ul></details>
+    </article>`;
+  }
+
+  function part7AlertsHtml(p) {
+    const alerts = p.alerts || [];
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">MOBILE DASHBOARD ALERTS / PROMOTED ≥ 2 DOMAINS</span><h2>${esc(alerts.length)} promoted cue(s)</h2></div>${hubChip(`${esc(p.summary?.promoted_alerts ?? 0)} PROMOTED`, alerts.length ? 'acid' : 'idle')}</div>
+      <p class="hub-note">Output tuple: <code>(timestamp, lat/lon, proxy_sources, confidence_score, disconfirmation_check)</code>. A promoted cue is a collection lead, not confirmation of an explosion, jamming or attack.</p>
+      ${alerts.length ? `<div class="p7-alert-list">${alerts.map((alert) => part7AlertCardHtml(p, alert)).join('')}</div>` : '<div class="hub-empty-inline">No promoted alert meets the 2-domain rule yet. Single-source anomalies stay in suppressed noise below.</div>'}
+    </article>`;
+  }
+
+  function part7SuppressedHtml(p) {
+    const rows = p.suppressed || [];
+    const body = rows.map((alert) => {
+      const check = alert.disconfirmation_check || {};
+      return `<div class="p7-suppressed-item">
+        <div><strong>${esc((alert.domains || []).map((d) => p7DomainLabel(p, d)).join(' + ') || 'unknown domain')}</strong><span>${esc(p7When(alert.timestamp))} · ${esc(Number(alert.lat).toFixed(3))}, ${esc(Number(alert.lon).toFixed(3))} · score ${esc(alert.confidence_score)}</span></div>
+        ${hubChip('SUPPRESSED', 'amber')}
+        <p>${esc((check.suppressed_reasons || []).join(' '))}</p>
+      </div>`;
+    }).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">SUPPRESSED SINGLE-SOURCE NOISE / NOT ON MOBILE DASHBOARD</span><h2>${esc(rows.length)} held candidate(s)</h2></div>${hubChip(`${esc(rows.length)} SUPPRESSED`, rows.length ? 'amber' : 'idle')}</div>
+      <p class="hub-note">Candidates fail when fewer than 2 independent domains or 2 sources align, or when a global storm, weather front or missing context disconfirms the reading.</p>
+      ${rows.length ? `<div class="p7-suppressed">${body}</div>` : '<div class="hub-empty-inline">No suppressed candidates in the lookback window.</div>'}
+    </article>`;
+  }
+
+  function part7ModulesHtml(p) {
+    const modules = p.modules || [];
+    const cards = modules.map((m) => `<article class="p6-guard p7-module">
+      <div class="p4-item-head"><div><span class="hub-domain">MODULE ${pad2(m.number || 0)}</span><h3>${esc(m.name)}</h3><span class="p7-module-short">${esc(m.short || '')}</span></div>${hubChip((m.domains || []).join(' · '), 'idle')}</div>
+      <p>${esc(m.question || '')}</p>
+      <p>${esc(m.rule || '')}</p>
+      <div class="p7-module-foot"><span>${esc(m.output || '')}</span><div class="p5-keyrow">${(m.sources || []).map((s) => `<span class="p5-key">${esc(s)}</span>`).join('')}</div></div>
+    </article>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">FREE PROXY MODULES / TWO PHYSICAL + ONE FUSION LANE</span><h2>RF, acoustic/blast, and cross-domain fusion</h2></div>${hubChip('$0 PUBLIC FEEDS', 'acid')}</div>
+      <p class="hub-note">Every live poll uses the Part 6 <code>fetch_with_guard()</code> at 1,800 seconds with TTL + ETag cache. No paid API, raw high-frequency waveform, restricted telecom or subsea data is ingested.</p>
+      <div class="p7-modules">${cards}</div>
+    </article>`;
+  }
+
+  function part7BaselinesHtml(p) {
+    const rows = p.baselines || [];
+    const t = p.thresholds || {};
+    const body = rows.map((row) => `<tr>
+      <td><strong>${esc(row.label || row.metric)}</strong><span class="p6-sub">${esc(row.metric)} · ${esc(p7DomainLabel(p, row.domain))}</span></td>
+      <td>${esc(row.source)}</td>
+      <td>${esc(row.distinct_days ?? 0)} d<span class="p6-sub">${esc(row.sample_count ?? 0)} prior</span></td>
+      <td>${hubChip(row.mode, p7Tone(row.mode))}<span class="p6-sub">${row.ready ? 'rolling' : 'static fallback'}</span></td>
+      <td>${row.mean != null ? esc(row.mean) : '—'}<span class="p6-sub">σ ${row.std != null ? esc(row.std) : '—'}</span></td>
+      <td>${row.latest_z_score != null ? esc(row.latest_z_score) : '—'}<span class="p6-sub">${row.latest_is_anomaly ? 'FLAGGED' : 'in range'}</span></td>
+      <td>${hubChip(row.latest_is_anomaly ? 'ANOMALY' : 'NORMAL', row.latest_is_anomaly ? 'amber' : 'idle')}</td>
+    </tr>`).join('');
+    return `<article class="hub-card hub-span-7">
+      <div class="hub-card-head"><div><span class="eyebrow">ROLLING 30-DAY BASELINES / proxy_observations</span><h2>${esc(rows.length)} sensor baseline(s)</h2></div>${hubChip(`> ${esc(t.sigma ?? 2.5)}σ`, 'acid')}</div>
+      <p class="hub-note">Trigger when the metric deviates by more than ${esc(t.sigma ?? 2.5)}σ from its rolling prior baseline. Until ${esc(t.min_baseline_days ?? 14)} distinct days accrue, the static threshold is used and the reading is marked static.</p>
+      ${rows.length ? `<div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Metric</th><th>Source</th><th>History</th><th>Mode</th><th>Mean / σ</th><th>Latest z</th><th>State</th></tr></thead><tbody>${body}</tbody></table></div>` : '<div class="hub-empty-inline">No sensor baseline rows yet. Live readings appear after a guarded poll.</div>'}
+      <p class="hub-foot">Static thresholds: ${Object.entries(t.static_thresholds || {}).map(([key, value]) => `<code>${esc(key)}</code> ${esc(value)}`).join(' · ')}</p>
+    </article>`;
+  }
+
+  function part7ThresholdsHtml(p) {
+    const t = p.thresholds || {};
+    const fields = p.alert_output_fields || [];
+    const schema = p.schema || {};
+    const rows = [
+      ['Rolling baseline', `${esc(t.rolling_baseline_days ?? 30)} days`],
+      ['Minimum history', `${esc(t.min_baseline_days ?? 14)} distinct days`],
+      ['Sigma trigger', `> ${esc(t.sigma ?? 2.5)}σ`],
+      ['Radius', `${esc(t.radius_km ?? 50)} km`],
+      ['Time window', `${esc(t.window_minutes ?? 60)} min`],
+      ['Independent domains', `≥ ${esc(t.min_independent_domains ?? 2)}`],
+      ['Corroborating sources', `≥ ${esc(t.min_corroborating_sources ?? 2)}`],
+      ['Guard cadence', `${esc(p.summary?.poll_interval_seconds ?? 1800)} s`],
+    ];
+    return `<article class="hub-card hub-span-5">
+      <div class="hub-card-head"><div><span class="eyebrow">ALERT LOGIC &amp; OUTPUT TUPLE</span><h2>Baseline, corroboration, output</h2></div>${hubChip('FAIL CLOSED', 'acid')}</div>
+      <div class="p6-kv">${rows.map(([label, value]) => `<div><span>${esc(label)}</span><b>${value}</b></div>`).join('')}</div>
+      <div class="p7-fieldrow">${fields.map((f) => `<span class="p5-key">${esc(f)}</span>`).join('')}</div>
+      <div class="p6-schema">${Object.entries(schema).map(([table, cols]) => `<div><strong>${esc(table)}</strong><span>${esc((cols || []).join(', '))}</span></div>`).join('')}</div>
+    </article>`;
+  }
+
+  function part7GuardrailsHtml(p) {
+    const rows = p.guardrails || [];
+    const body = rows.map((row, index) => `<article class="p6-guard"><div class="p4-item-head"><div><span class="hub-domain">RULE ${pad2(index + 1)}</span><h3>${esc(row.title)}</h3></div>${hubChip('ENFORCED', 'acid')}</div><p>${esc(row.rule)}</p></article>`).join('');
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">PART 7 GUARDRAILS / EVERY CANDIDATE</span><h2>${esc(rows.length)} rules before promotion</h2></div>${hubChip('$0 · NO WAVEFORMS', 'acid')}</div>
+      <div class="p7-guards">${body}</div>
+    </article>`;
+  }
+
+  function part7SourcesHtml(p) {
+    const rows = p.sources || [];
+    const body = rows.map((row) => `<tr>
+      <td><strong>${esc(row.name)}</strong><span class="p6-sub">${esc(row.id)} · ${esc(row.module)}</span></td>
+      <td>${esc(p7DomainLabel(p, row.domain))}</td>
+      <td>${hubChip(row.status, p7Tone(row.status))}<span class="p6-sub">$${esc(row.cost_usd ?? 0)} · ${row.waveform_free ? 'no waveform' : 'waveform'}</span></td>
+      <td>${esc(row.access)}</td>
+      <td>${esc(row.license)}</td>
+      <td>${esc(row.note)}</td>
+    </tr>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">FREE PROXY SOURCE REGISTER / $0 ONLY</span><h2>${esc(rows.length)} sources, ${esc(p.summary?.wired_sources ?? 0)} wired, ${esc(p.summary?.stub_sources ?? 0)} stub</h2></div>${hubChip('NO PAID / NO RAW WAVEFORM', 'acid')}</div>
+      <p class="hub-note">Every live source is free or keyless and polled through the guard. Stubs send no request. Reused sources read existing Part 1/3 rows. Demo rows are synthetic only.</p>
+      <div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Source</th><th>Domain</th><th>Status / cost</th><th>Access</th><th>Licence</th><th>Rule</th></tr></thead><tbody>${body}</tbody></table></div>
+    </article>`;
+  }
+
+  function part7ObservationsHtml(p) {
+    const rows = (p.observations || []).slice(0, 40);
+    const body = rows.map((row) => `<tr>
+      <td>${esc(p7When(row.observed_at))}${row.synthetic ? '<span class="p6-sub">synthetic</span>' : ''}</td>
+      <td><strong>${esc(row.metric)}</strong><span class="p6-sub">${esc(row.source)} · ${esc(p7DomainLabel(p, row.domain))}</span></td>
+      <td>${esc(row.value)} ${esc(row.unit || '')}</td>
+      <td>${esc(p7DomainLabel(p, row.domain))}<span class="p6-sub">${esc(row.role)}</span></td>
+      <td>${row.z_score != null ? `z ${esc(row.z_score)}` : '—'}<span class="p6-sub">${esc(row.baseline_mode || '')}${row.baseline_days ? ` · ${esc(row.baseline_days)} d` : ''}</span></td>
+      <td>${hubChip(row.is_anomaly ? 'FLAGGED' : 'in range', row.is_anomaly ? 'amber' : 'idle')}</td>
+    </tr>`).join('');
+    return `<article class="hub-card hub-span-7">
+      <div class="hub-card-head"><div><span class="eyebrow">RECENT PROXY READINGS / proxy_observations</span><h2>Latest ${esc(rows.length)} of ${esc(p.summary?.observations_total ?? 0)}</h2></div>${hubChip(`${esc(p.summary?.anomalies_flagged ?? 0)} FLAGGED`, p.summary?.anomalies_flagged ? 'amber' : 'idle')}</div>
+      <p class="hub-note">Every reading is logged with source, metric, value, location, observed_at, role and raw JSON. Context rows (Kp/Dst) feed disconfirmation, not alerts. Signal rows supply cross-domain alignment.</p>
+      ${rows.length ? `<div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Observed</th><th>Metric / source</th><th>Value</th><th>Domain / role</th><th>Baseline</th><th>State</th></tr></thead><tbody>${body}</tbody></table></div>` : '<div class="hub-empty-inline">No proxy observations yet. Live readings are logged by the guarded connectors on each 30-minute cycle.</div>'}
+    </article>`;
+  }
+
+  function renderPart7() {
+    const host = $('#part7-inner');
+    if (!host) return;
+    const p = state.part7 && state.part7.mode === state.mode ? state.part7 : null;
+    if (!p) {
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 7 / CROSS-DOMAIN PHYSICAL PROXY FUSION</span><h2>${state.part7Error ? 'Part 7 request failed.' : 'Loading Part 7…'}</h2><p>${esc(state.part7Error || 'Reading proxy observations, rolling baselines, disconfirmation checks and promoted alerts.')}</p>${state.part7Error ? `<button type="button" class="hub-btn" data-part7-retry>Retry</button> <button type="button" class="hub-btn" data-part7-demo>Open Demo</button>` : ''}</article>`;
+      return;
+    }
+    host.innerHTML = `${part7HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
+      ${part7AlertsHtml(p)}
+      ${part7SuppressedHtml(p)}
+      ${part7ModulesHtml(p)}
+      ${part7BaselinesHtml(p)}
+      ${part7ThresholdsHtml(p)}
+      ${part7ObservationsHtml(p)}
+      ${part7GuardrailsHtml(p)}
+      ${part7SourcesHtml(p)}
+    </div>`;
+  }
+
+  async function loadPart7(force = false) {
+    const mode = state.mode;
+    if (!force && state.part7 && state.part7Mode === mode) {
+      if (state.view === 'part7') renderPart7();
+      return;
+    }
+    state.part7Loading = true;
+    state.part7Error = null;
+    state.part7Mode = mode;
+    if (state.view === 'part7') renderPart7();
+    try {
+      const doc = await fetchJSON(`/api/part7?mode=${mode}`);
+      if (state.mode !== mode) return;
+      state.part7 = doc;
+      state.part7Mode = mode;
+    } catch (error) {
+      if (state.mode !== mode) return;
+      state.part7Error = error.message || 'Request failed';
+      state.part7 = null;
+    } finally {
+      if (state.mode === mode) {
+        state.part7Loading = false;
+        if (state.view === 'part7') renderPart7();
+      }
+    }
+  }
+
   function renderHub() {
     const host = $('#hub-inner');
     if (!host) return;
@@ -2009,9 +2252,9 @@
 
     host.innerHTML = `
       <header class="method-hero">
-        <span class="eyebrow">METHOD &amp; SOURCES / V0.6</span>
+        <span class="eyebrow">METHOD &amp; SOURCES / V0.7</span>
         <h1>One PIR. One schema. <em>Two tiers.</em></h1>
-        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter. The Part 3 Hub adds vertical source stubs, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, and ops plumbing. Part 4 adds free-source and OSS platform slots (MISP, OpenCTI, OpenAleph, GEM, Climate TRACE) plus the 2026 ADS-B and patent overrides on the same spine; every Part 4 external slot is a stub. Part 5 adds a free mosaic triangulation layer with 23 source slots, 5 cross-plane join patterns, orthogonal/mundane/entity-scope guardrails, and 3 paid or manual-only sources excluded from automated polling; no Part 5 source is polled. Part 6 wraps every outbound request in one guarded HTTP client: a 30-minute REST cadence, tuple-keyed TTL + ETag cache, persistent token bucket, Retry-After and exponential backoff, a 30-minute circuit breaker, a daily bulk/delta lane, and fail-closed rate-limit config.</p>
+        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter. The Part 3 Hub adds vertical source stubs, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, and ops plumbing. Part 4 adds free-source and OSS platform slots (MISP, OpenCTI, OpenAleph, GEM, Climate TRACE) plus the 2026 ADS-B and patent overrides on the same spine; every Part 4 external slot is a stub. Part 5 adds a free mosaic triangulation layer with 23 source slots, 5 cross-plane join patterns, orthogonal/mundane/entity-scope guardrails, and 3 paid or manual-only sources excluded from automated polling; no Part 5 source is polled. Part 6 wraps every outbound request in one guarded HTTP client: a 30-minute REST cadence, tuple-keyed TTL + ETag cache, persistent token bucket, Retry-After and exponential backoff, a 30-minute circuit breaker, a daily bulk/delta lane, and fail-closed rate-limit config. Part 7 adds cross-domain physical proxy fusion on $0 public feeds: SWPC Kp/Dst, USGS/EMSC seismic summaries, and Open-Meteo surface pressure are logged to proxy_observations for a rolling 30-day baseline. Anomalies above 2.5 sigma (static thresholds before 14 days) are suppressed unless 2 or more independent domains align within 50 km and 60 minutes, with a disconfirmation check.</p>
       </header>
       <div class="method-grid">
         <article class="method-card full">
@@ -2019,7 +2262,7 @@
           <h2>How a raw feed becomes a cue</h2>
           <p>Every connector returns the same event schema. Nothing reaches the map until it has a source, observed time, freshness, confidence tier, and URL. Static reference geometry is drawn separately from telemetry.</p>
           <div class="flow-steps">
-            <div class="flow-step"><b>01 / INGEST</b><strong>Poll on a 30-minute schedule</strong><span>FIRMS, USGS, GDELT, IODA, and NOAA SWPC Kp are polled by a backend job through the Part 6 guard, never by the browser. Kp feeds a filter, not an event.</span></div>
+            <div class="flow-step"><b>01 / INGEST</b><strong>Poll on a 30-minute schedule</strong><span>FIRMS, USGS, EMSC, GDELT, IODA, NOAA SWPC Kp/Dst, and Open-Meteo pressure are polled by a backend job through the Part 6 guard, never by the browser. Part 7 logs physical proxy readings for baseline fusion.</span></div>
             <div class="flow-step"><b>02 / NORMALIZE</b><strong>One event schema</strong><span>Each item carries source, observed_at, freshness_seconds, confidence_tier, url, and optional point geometry.</span></div>
             <div class="flow-step"><b>03 / SCORE</b><strong>Cluster and corroborate</strong><span>Point signals cluster inside ${esc(pir.radius_km)} km / ${esc(pir.window_hours)} h. AOI-scoped feeds attach by time only.</span></div>
             <div class="flow-step"><b>04 / BRIEF</b><strong>Render, do not decide</strong><span>Multi-source alerts render by default; raw layers and the daily Markdown/HTML brief are generated from storage.</span></div>
@@ -2067,7 +2310,7 @@
         <article class="method-card full">
           <span class="eyebrow">Source register</span>
           <h2>Wired now, and mapped for later</h2>
-          <p>Four event feeds drive ${esc(pir.id)}: FIRMS, USGS, GDELT, and IODA. NOAA SWPC Kp is wired as a space-weather filter, not an event cue. The other rows are integration targets from the build spec; they are shown so missing coverage is explicit, not hidden.</p>
+          <p>Four event feeds drive ${esc(pir.id)}: FIRMS, USGS, GDELT, and IODA. Part 7 adds EMSC as a second seismic event summary feed and logs SWPC Kp/Dst plus Open-Meteo surface pressure to proxy_observations. NOAA SWPC Kp is also a space-weather filter, not an event cue. The other rows are integration targets from the build spec; they are shown so missing coverage is explicit, not hidden.</p>
           <div class="source-table-wrap">
             <table class="source-table">
               <thead><tr><th>Source</th><th>Access &amp; cadence</th><th>Status</th><th>Role &amp; handling rule</th></tr></thead>
@@ -2273,6 +2516,7 @@
     if (state.view === 'part4' && state.part4 && state.part4.mode === state.mode) renderPart4();
     if (state.view === 'part5' && state.part5 && state.part5.mode === state.mode) renderPart5();
     if (state.view === 'part6' && state.part6 && state.part6.mode === state.mode) renderPart6();
+    if (state.view === 'part7' && state.part7 && state.part7.mode === state.mode) renderPart7();
   }
 
   function applyOverview(data, keepSelection = false) {
@@ -2364,6 +2608,9 @@
     state.part6 = null;
     state.part6Mode = null;
     state.part6Error = null;
+    state.part7 = null;
+    state.part7Mode = null;
+    state.part7Error = null;
     setLayerPanel(false);
     closeDetailRail();
     updateModeUI();
@@ -2375,6 +2622,7 @@
       if (state.view === 'part4') await loadPart4(true);
       if (state.view === 'part5') await loadPart5(true);
       if (state.view === 'part6') await loadPart6(true);
+      if (state.view === 'part7') await loadPart7(true);
     } catch (error) {
       state.mode = previous;
       state.selectedId = null;
@@ -2386,6 +2634,7 @@
       if (state.view === 'part4') loadPart4(true);
       if (state.view === 'part5') loadPart5(true);
       if (state.view === 'part6') loadPart6(true);
+      if (state.view === 'part7') loadPart7(true);
     }
   }
 
@@ -2415,6 +2664,9 @@
     state.part6 = null;
     state.part6Mode = null;
     state.part6Error = null;
+    state.part7 = null;
+    state.part7Mode = null;
+    state.part7Error = null;
     state.mode = 'live';
     setLayerPanel(false);
     closeDetailRail();
@@ -2439,6 +2691,7 @@
       if (state.view === 'part4') loadPart4(true);
       if (state.view === 'part5') loadPart5(true);
       if (state.view === 'part6') loadPart6(true);
+      if (state.view === 'part7') loadPart7(true);
     } catch (error) {
       state.mode = previousMode;
       state.selectedId = null;
@@ -2450,6 +2703,7 @@
       if (state.view === 'part4') loadPart4(true);
       if (state.view === 'part5') loadPart5(true);
       if (state.view === 'part6') loadPart6(true);
+      if (state.view === 'part7') loadPart7(true);
     } finally {
       state.collectRunning = false;
       workspace.classList.remove('is-busy');
@@ -2458,7 +2712,7 @@
   }
 
   function setView(view) {
-    if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'part5', 'part6', 'method'].includes(view)) return;
+    if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'part5', 'part6', 'part7', 'method'].includes(view)) return;
     state.view = view;
     $$('.view').forEach((section) => section.classList.toggle('is-active', section.id === `view-${view}`));
     $$('.nav-item').forEach((button) => {
@@ -2491,6 +2745,10 @@
       closeDetailRail();
       if (state.part6 && state.part6.mode === state.mode) renderPart6();
       loadPart6();
+    } else if (view === 'part7') {
+      closeDetailRail();
+      if (state.part7 && state.part7.mode === state.mode) renderPart7();
+      loadPart7();
     } else if (view === 'method') {
       renderMethod();
     } else if (view === 'cop' && map) {
@@ -2593,6 +2851,13 @@
       if (demo) setMode('demo');
     });
 
+    $('#part7-inner')?.addEventListener('click', (event) => {
+      const retry = event.target.closest('[data-part7-retry]');
+      if (retry) { loadPart7(true); return; }
+      const demo = event.target.closest('[data-part7-demo]');
+      if (demo) setMode('demo');
+    });
+
     $('#layers-btn')?.addEventListener('click', () => setLayerPanel(!state.layerPanelOpen));
     $('#layer-panel')?.addEventListener('click', (event) => {
       if (event.target.closest('[data-action="close-layers"]')) setLayerPanel(false);
@@ -2647,6 +2912,7 @@
       if (state.view === 'part4') await loadPart4();
       if (state.view === 'part5') await loadPart5();
       if (state.view === 'part6') await loadPart6();
+      if (state.view === 'part7') await loadPart7();
     } catch (error) {
       renderFatal(error);
       showToast(`Could not load overview: ${error.message}`, 'error', 8000);

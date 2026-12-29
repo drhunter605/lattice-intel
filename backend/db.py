@@ -367,6 +367,56 @@ def init_db() -> None:
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (provider, endpoint, params_hash)
             );
+            CREATE TABLE IF NOT EXISTS proxy_observations (
+                dataset TEXT NOT NULL,
+                observation_id TEXT NOT NULL,
+                module TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                source TEXT NOT NULL,
+                metric TEXT NOT NULL,
+                value REAL NOT NULL,
+                unit TEXT NOT NULL DEFAULT '',
+                lat REAL,
+                lon REAL,
+                observed_at TEXT NOT NULL,
+                ingested_at TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'sensor',
+                is_anomaly INTEGER NOT NULL DEFAULT 0,
+                anomaly_direction TEXT NOT NULL DEFAULT '',
+                z_score REAL,
+                baseline_mean REAL,
+                baseline_std REAL,
+                baseline_days REAL NOT NULL DEFAULT 0,
+                baseline_mode TEXT NOT NULL DEFAULT 'static',
+                static_threshold TEXT NOT NULL DEFAULT '',
+                raw_json TEXT NOT NULL DEFAULT '{}',
+                synthetic INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (dataset, observation_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_proxy_obs_dataset_time
+                ON proxy_observations (dataset, observed_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_proxy_obs_metric
+                ON proxy_observations (dataset, metric, observed_at DESC);
+            CREATE TABLE IF NOT EXISTS proxy_alerts (
+                dataset TEXT NOT NULL,
+                alert_id TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                lat REAL,
+                lon REAL,
+                proxy_sources_json TEXT NOT NULL DEFAULT '[]',
+                domains_json TEXT NOT NULL DEFAULT '[]',
+                confidence_score INTEGER NOT NULL DEFAULT 0,
+                disconfirmation_check_json TEXT NOT NULL DEFAULT '{}',
+                summary TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'suppressed',
+                anchor_observation_id TEXT NOT NULL DEFAULT '',
+                z_score REAL,
+                created_at TEXT NOT NULL,
+                synthetic INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (dataset, alert_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_proxy_alerts_dataset
+                ON proxy_alerts (dataset, status, confidence_score DESC);
             """
         )
         _ensure_columns(
@@ -532,8 +582,11 @@ def delete_dataset(dataset: str) -> None:
             "entities", "links", "snapshots", "claims", "ach_cases", "environment_state",
             "er_profiles", "er_matches", "er_clusters", "vertical_items", "entity_timeline",
             "ais_track_points", "ais_anomalies", "analyst_queue", "ops_quarantine",
+            "proxy_observations", "proxy_alerts",
         ):
             conn.execute(f"DELETE FROM {table} WHERE dataset = ?", (dataset,))
+        if dataset == "demo":
+            conn.execute("DELETE FROM meta WHERE key = 'part7_demo_seeded_at'")
         conn.commit()
 
 
@@ -2000,3 +2053,211 @@ def has_part3(dataset: str) -> bool:
             "SELECT 1 FROM analyst_queue WHERE dataset = ? LIMIT 1", (dataset,)
         ).fetchone()
     return row is not None
+
+
+# Part 7: cross-domain physical proxy observations and alerts
+def _proxy_observation_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    item["raw"] = json.loads(item.pop("raw_json") or "{}")
+    item["is_anomaly"] = bool(item.get("is_anomaly"))
+    item["synthetic"] = bool(item.get("synthetic"))
+    return item
+
+
+def upsert_proxy_observations(
+    dataset: str,
+    observations: Iterable[dict[str, Any]],
+    now: datetime | None = None,
+) -> int:
+    """Log every proxy reading; stable observation_id updates instead of duplicating."""
+    now = now or utcnow()
+    ingested = to_iso(now)
+    count = 0
+    with closing(_connect()) as conn:
+        for obs in observations:
+            observation_id = str(obs["observation_id"])
+            conn.execute(
+                """
+                INSERT INTO proxy_observations (
+                    dataset, observation_id, module, domain, source, metric, value,
+                    unit, lat, lon, observed_at, ingested_at, role, is_anomaly,
+                    anomaly_direction, z_score, baseline_mean, baseline_std,
+                    baseline_days, baseline_mode, static_threshold, raw_json, synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset, observation_id) DO UPDATE SET
+                    module = excluded.module,
+                    domain = excluded.domain,
+                    source = excluded.source,
+                    metric = excluded.metric,
+                    value = excluded.value,
+                    unit = excluded.unit,
+                    lat = excluded.lat,
+                    lon = excluded.lon,
+                    observed_at = excluded.observed_at,
+                    ingested_at = excluded.ingested_at,
+                    role = excluded.role,
+                    raw_json = excluded.raw_json,
+                    synthetic = excluded.synthetic
+                """,
+                (
+                    dataset,
+                    observation_id,
+                    str(obs.get("module") or "unknown"),
+                    str(obs.get("domain") or "other"),
+                    str(obs.get("source") or "unknown"),
+                    str(obs["metric"]),
+                    float(obs["value"]),
+                    str(obs.get("unit") or ""),
+                    float(obs["lat"]) if obs.get("lat") is not None else None,
+                    float(obs["lon"]) if obs.get("lon") is not None else None,
+                    str(obs["observed_at"]),
+                    ingested,
+                    str(obs.get("role") or "sensor"),
+                    int(bool(obs.get("is_anomaly"))),
+                    str(obs.get("anomaly_direction") or ""),
+                    float(obs["z_score"]) if obs.get("z_score") is not None else None,
+                    float(obs["baseline_mean"]) if obs.get("baseline_mean") is not None else None,
+                    float(obs["baseline_std"]) if obs.get("baseline_std") is not None else None,
+                    float(obs.get("baseline_days") or 0),
+                    str(obs.get("baseline_mode") or "static"),
+                    str(obs.get("static_threshold") or ""),
+                    json.dumps(obs.get("raw") or {}, ensure_ascii=False, default=str),
+                    int(bool(obs.get("synthetic"))),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_proxy_observations(
+    dataset: str,
+    *,
+    since_days: int = 31,
+    now: datetime | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    now = now or utcnow()
+    cutoff = to_iso(now - timedelta(days=max(0, since_days)))
+    sql = (
+        "SELECT * FROM proxy_observations WHERE dataset = ? AND observed_at >= ? "
+        "ORDER BY observed_at DESC, observation_id"
+    )
+    params: list[Any] = [dataset, cutoff]
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(int(limit))
+    with closing(_connect()) as conn:
+        rows = conn.execute(sql, tuple(params)).fetchall()
+    return [_proxy_observation_from_row(row) for row in rows]
+
+
+def save_proxy_observation_analysis(
+    dataset: str,
+    observations: Iterable[dict[str, Any]],
+) -> int:
+    """Persist baseline and anomaly flags computed by the Part 7 engine."""
+    count = 0
+    with closing(_connect()) as conn:
+        for obs in observations:
+            conn.execute(
+                """
+                UPDATE proxy_observations SET
+                    is_anomaly = ?, anomaly_direction = ?, z_score = ?,
+                    baseline_mean = ?, baseline_std = ?, baseline_days = ?,
+                    baseline_mode = ?, static_threshold = ?
+                WHERE dataset = ? AND observation_id = ?
+                """,
+                (
+                    int(bool(obs.get("is_anomaly"))),
+                    str(obs.get("anomaly_direction") or ""),
+                    float(obs["z_score"]) if obs.get("z_score") is not None else None,
+                    float(obs["baseline_mean"]) if obs.get("baseline_mean") is not None else None,
+                    float(obs["baseline_std"]) if obs.get("baseline_std") is not None else None,
+                    float(obs.get("baseline_days") or 0),
+                    str(obs.get("baseline_mode") or "static"),
+                    str(obs.get("static_threshold") or ""),
+                    dataset,
+                    str(obs["observation_id"]),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def delete_proxy_dataset(dataset: str) -> None:
+    with closing(_connect()) as conn:
+        conn.execute("DELETE FROM proxy_observations WHERE dataset = ?", (dataset,))
+        conn.execute("DELETE FROM proxy_alerts WHERE dataset = ?", (dataset,))
+        if dataset == "demo":
+            conn.execute("DELETE FROM meta WHERE key = 'part7_demo_seeded_at'")
+        conn.commit()
+
+
+def _proxy_alert_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    item["proxy_sources"] = json.loads(item.pop("proxy_sources_json") or "[]")
+    item["domains"] = json.loads(item.pop("domains_json") or "[]")
+    item["disconfirmation_check"] = json.loads(
+        item.pop("disconfirmation_check_json") or "{}"
+    )
+    item["synthetic"] = bool(item.get("synthetic"))
+    return item
+
+
+def replace_proxy_alerts(
+    dataset: str,
+    alerts: Iterable[dict[str, Any]],
+    now: datetime | None = None,
+) -> int:
+    now = now or utcnow()
+    created = to_iso(now)
+    count = 0
+    with closing(_connect()) as conn:
+        conn.execute("DELETE FROM proxy_alerts WHERE dataset = ?", (dataset,))
+        for alert in alerts:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO proxy_alerts (
+                    dataset, alert_id, timestamp, lat, lon, proxy_sources_json,
+                    domains_json, confidence_score, disconfirmation_check_json,
+                    summary, status, anchor_observation_id, z_score, created_at, synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset,
+                    str(alert["alert_id"]),
+                    str(alert["timestamp"]),
+                    float(alert["lat"]) if alert.get("lat") is not None else None,
+                    float(alert["lon"]) if alert.get("lon") is not None else None,
+                    json.dumps(alert.get("proxy_sources") or [], ensure_ascii=False),
+                    json.dumps(alert.get("domains") or [], ensure_ascii=False),
+                    int(alert.get("confidence_score") or 0),
+                    json.dumps(
+                        alert.get("disconfirmation_check") or {},
+                        ensure_ascii=False,
+                        default=str,
+                    ),
+                    str(alert.get("summary") or ""),
+                    str(alert.get("status") or "suppressed"),
+                    str(alert.get("anchor_observation_id") or ""),
+                    float(alert["z_score"]) if alert.get("z_score") is not None else None,
+                    created,
+                    int(bool(alert.get("synthetic"))),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_proxy_alerts(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM proxy_alerts WHERE dataset = ? "
+            "ORDER BY CASE status WHEN 'promoted' THEN 0 ELSE 1 END, "
+            "confidence_score DESC, timestamp DESC",
+            (dataset,),
+        ).fetchall()
+    return [_proxy_alert_from_row(row) for row in rows]

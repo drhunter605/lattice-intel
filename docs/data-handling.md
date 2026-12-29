@@ -130,7 +130,16 @@ If a source is skipped, empty, late, or broken:
 - **30-minute REST baseline.** Active REST providers use `interval_seconds = 1800` or greater. The scheduler defaults to 1,800 seconds and floors lower values to 1,800. Bulk/delta policies use 86,400 seconds and are not on the REST loop.
 - **Cache and conditional re-checks.** Responses are stored in `http_guard_cache` keyed by `(provider, endpoint, params_hash)`. Within TTL, cached bytes are returned without network. Re-checks send `If-None-Match` and `If-Modified-Since`; HTTP 304 reuses stored bytes as a zero-payload cache hit. Attempt state in `http_guard_state` enforces cadence even after a failed non-retryable attempt.
 - **Token bucket and circuit breaker.** `api_usage_log` has `provider`, `window_start`, `req_count`, `last_429_at`, and `circuit_open_until`; counters persist across restarts. Every network attempt, including retries, consumes a token. On 429/5xx/transport failure the guard honors `Retry-After` or sleeps `base * 2^attempt + jitter`, up to 5 retries. After the failed loop, that provider is paused for 1,800 seconds; other providers continue. Health is logged to `ingest_health`.
-- **No new source is wired.** Part 6 only paces the 5 existing live connectors. The 17 other provider policies are configuration for future adapters. Snapshot URL capture remains a manual evidence path with its own SSRF checks.
+- **No new source is wired by Part 6.** Part 6 only paces the existing live connectors. Part 7 later adds three guarded free connectors and two REST policies; the other policy rows remain configuration for future adapters. Snapshot URL capture remains a manual evidence path with its own SSRF checks.
+
+## 10f. Part 7 physical proxy handling additions
+
+- **Strictly $0 public proxies.** Every Part 7 source has `cost_usd = 0` and `waveform_free = true`. No paid API, raw high-frequency waveform, restricted telecom, or subsea data is ingested. EMSC, USGS, SWPC, Open-Meteo, and the reused FIRMS/GDELT feeds provide summaries, indices, events, or gridded model values only.
+- **Rolling baseline.** Every reading is logged to `proxy_observations` with source, metric, value, location, observed time, role, baseline statistics, raw JSON, and a synthetic flag. Baselines use up to 30 days of prior readings; a trigger requires `abs(z) > 2.5`. Until 14 distinct days accrue, documented static thresholds are used and the row is marked `static`.
+- **Corroboration gate.** Single-source noise is suppressed. A candidate is promoted only when ≥2 independent domains and ≥2 sources align within 50 km and 60 min, and every disconfirmation check passes. The required alert output is `(timestamp, lat, lon, proxy_sources, confidence_score, disconfirmation_check)`.
+- **Mundane-cause checks.** RF anomalies are held when global Kp >= 5 or Dst <= -50 nT, and fail closed when no fresh Kp/Dst context exists within 2 hours. Pressure spikes are held when weather-front context shows strong wind or precipitation. Shallow quakes in this tectonic AOI are weak corroboration and need another domain.
+- **Demo isolation.** Part 7 demo rows are synthetic and stored only in the `demo` dataset. Live never mixes demo rows. The base demo and Part 7 seed markers refresh together so the aligned demo cluster stays stable.
+- **Honest gaps.** Local GNSS/ionospheric summary (IGS/EPOS), OpenSky flight diversions, adsb.fi flight diversions, and live AIS polling remain stubs or empty reused tables. Open-Meteo pressure is model output, not a local barometer. GDELT matching is AOI-scoped and time-window only because GDELT has no point geometry. A promoted cue is a collection lead, not confirmation of an explosion, jamming, radar interference, or attack.
 
 ## 11. Analyst use
 
@@ -166,7 +175,7 @@ Before escalating a cue:
 
 - The 0-100 score is a heuristic ordering aid, not a probability and not an ICD 203 confidence estimate.
 - The brief is an automated draft. It is concise by design and can miss context. A human analyst owns the final product.
-- Source coverage is partial by design and visible as gaps. The four wired event feeds plus SWPC Kp do not cover AIS, ADS-B, GNSS interference, imagery, or any keyed Part 2 source. Twenty-two Part 2 register rows are reference-only.
+- Source coverage is partial by design and visible as gaps. The wired event feeds, SWPC Kp/Dst, and Open-Meteo pressure do not cover live AIS, ADS-B flight diversions, local GNSS interference summaries, imagery, or any keyed Part 2 source. Twenty-two Part 2 register rows are reference-only; Part 7 stubs and reused-empty tables are shown as gaps.
 - Everything is scoped to one AOI. Shared upstream data, translation errors, and GDELT indexing lag can affect results.
 - The shadow-fleet trigger is exercised on synthetic data. It is not connected to real vessels, cables, registries, or sanctions lists.
 - Ground route scoring and the MASINT ACH queue report missing inputs only; they do not compute routes or queue ACH cases.

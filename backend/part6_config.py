@@ -93,9 +93,19 @@ PROVIDERS: list[dict[str, object]] = [
         note="Three AOI country requests per cycle plus bounded retries fit inside 12 requests per 1,800 seconds.",
     ),
     _policy(
-        "swpc_kp", "NOAA SWPC Kp", requests_per_window=10,
-        aliases=("swpc", "noaa_swpc"),
-        note="Planetary K index. Poll at 30 minutes; provider still publishes every minute.",
+        "swpc_kp", "NOAA SWPC Kp / Dst", requests_per_window=10,
+        aliases=("swpc", "noaa_swpc", "swpc_dst"),
+        note="Space-weather context. Part 7 polls both planetary K and Kyoto Dst at 30 minutes under this provider policy; provider still publishes faster.",
+    ),
+    _policy(
+        "emsc_quake", "EMSC Seismic Portal", requests_per_window=20,
+        aliases=("emsc",),
+        note="Part 7 seismic event API. Public keyless FDSN query; poll at 30 minutes; event summaries only, no waveforms.",
+    ),
+    _policy(
+        "open_meteo_pressure", "Open-Meteo surface pressure", requests_per_window=10,
+        aliases=("open_meteo",),
+        note="Part 7 barometric pressure proxy. Keyless 15-minute model pressure at AOI stations; poll at 30 minutes.",
     ),
     _policy(
         "courtlistener", "CourtListener v4", requests_per_window=10,
