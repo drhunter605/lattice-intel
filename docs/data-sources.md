@@ -13,10 +13,13 @@ The **Part 3** register has 44 rows across 17 modules: 1 wired (built-in snapsho
 
 The **Part 4** register has 32 rows across 11 modules: 30 stubs and 2 reference rows (`abusech_ioc`, `cisa_kev`), with 0 new wired connectors. Six OSS platform slots describe native reuse paths for MISP, OpenCTI, OpenAleph, OCCRP Aleph Pro, GEM, and Climate TRACE; none is connected, installed, or polled. No Part 4 source is polled in v0.4. Per-source details and the 2026 overrides are in [part4.md](part4.md).
 
+The **Part 5** register has 23 rows across 6 modules: 21 stubs, 1 manual web form (FCC ELS/EAS), and 1 reference rule watch (BIS 50% rule). No Part 5 source is polled in v0.5. EOG VNF/VBD, Google Popular Times, and Strava Global Heatmap are excluded from automated polling. Per-source access facts, 5 join patterns, and guardrails are in [part5.md](part5.md).
+
 - **Reddit Data API:** skipped for new builds. No Reddit adapter or stub is included.
 - **Optional TOS-compliant stubs:** Bluesky AT Protocol, Telegram, Mastodon, Discord, TikTok, X, and ArchiveBox. Disabled by default; no request is made. Access tiers and quotas must be verified per platform before enabling.
 - **No paid or classified telemetry:** the six hard-gap adapters return stub results with zero records. Paid CAI hooks stay empty. No Part 3 telemetry is mocked as live.
 - **Part 4 scope boundary:** paid commercial feeds (tasked sub-meter imagery, dark-web stealer corpora, shipping manifests), proprietary internal telemetry, and automated strategic intent are stub-only. No substitute telemetry is mocked. Skipped sources: ADS-B Exchange, airplanes.live, OpenCorporates, and PatentsView (shut down 2026-03-20).
+- **Part 5 exclusions:** EOG VNF/VBD (paid programmatic access since 2026-06-01; manual free-account import only), Google Popular Times (no Places API New field; paid third-party lookups), and Strava Global Heatmap (no API; manual logged-in tiles only) stay out of automated polling. Stub only; no scrape, paid lookup, or mock. FCC ELS/EAS is a free manual web form with no official REST API; avoid paid wrappers.
 
 ## Wired sources
 

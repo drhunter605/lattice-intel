@@ -72,6 +72,19 @@ The build spec maps classified software layers to open-source replacements. This
 | Scope boundary | Paid commercial feeds, proprietary internal telemetry, automated strategic intent | **Stubs only.** No records, no substitute telemetry, no mock. Human ACH queue handles ambiguity. |
 | Shared spine | Splink ER, ICS 206-01 provenance, ACH queue, anti-spoofing, query OPSEC | **Reused from Part 3.** No second scorer, schema, queue, gate, or OPSEC wrapper. |
 
+## Part 5 mosaic coverage (v0.5)
+
+| Area | Sources / join keys named in Part 5 | Status in v0.5 |
+|---|---|---|
+| Hidden tech / test programs | FCC ELS/EAS (manual forms), FAA Aircraft Registry, SAM.gov (replaces FPDS.gov 2026-02-24), USAspending.gov, EU TED v3, UK Find a Tender | **Stubs/manual.** FCC is manual only (no official REST API, no paid wrapper). SAM/TED/FTS/registry slots return zero records; no query. |
+| Industrial / unreported output | NASA TEMPO, ESA Sentinel-5P, NASA Black Marble VNP46A2, EIA API v2 (EIA-930), EPA ECHO REST | **Stubs.** No Earthdata/CDSE/EIA/ECHO request. Quality flags and mundane-cause suppression are implemented in the evaluator only. |
+| Military tests and closures | NGA MSI, FAA NMS API, OurAirports, AWC Data API, SkyLink Free; EOG VNF/VBD excluded | **Stubs + exclusion.** No NGA/FAA/weather request. EOG is manual-only and out of automated polling. |
+| Sanctions / shadow supply chains | Trade.gov CSL, UK Sanctions List, BIS 50% rule watch | **Stubs/reference.** No CSL/UKSL fetch. BIS rule suspended through 2027-01-10; ownership tracing stays on the graph. |
+| Ground changes before news | HeiGIT ohsome 2.0, ohsome-planet | **Stub.** No API key or PBF conversion. v1/OSHDB dead after 2026-11-30. |
+| Tempo proxies | Google Popular Times and Strava Global Heatmap excluded; SAM.gov sudden-solicitation bursts only | **Excluded stubs.** No scrape, no paid lookup, no mock. |
+| Join patterns and guardrails | 5 join patterns; orthogonal gate, mundane-cause filter, entity scope, local cost | **Included on synthetic demo data.** Live returns 0 candidates. 10 synthetic demo candidates: 5 promoted, 4 mundane held, 1 needs more planes. |
+| Shared spine | Splink ER, ICS 206-01 provenance, ACH queue, AIS gate, query OPSEC, SWPC Kp | **Reused.** No second engine. |
+
 ## Why the new UI and not ODIN / ATAK?
 
 The spec allows ODIN, TAK, or a lightweight web map. A browser console was chosen because it needs no server install, runs beside the FastAPI process, and makes the fusion logic and its caveats visible in one place. TAK or ODIN would be a better fit if the requirement grows to field users, offline-first operation, or encrypted tactical chat. In that case keep LATTICE as the ingestion and scoring service and publish selected alerts to the COP as CoT or GeoJSON.
@@ -92,4 +105,4 @@ The spec allows ODIN, TAK, or a lightweight web map. A browser console was chose
 
 ## Licensing of external tools
 
-LATTICE's own code is MIT. Tools listed above are not distributed here, so their licenses do not apply to this repository. If you integrate them, review their current terms: for example, ODIN is AGPL-3.0 per the spec, Neo4j Community has its own license, and Mattermost, Matrix, QGIS, SIERRA, and Maltego each have separate terms. Source-data terms are in [data-sources.md](data-sources.md); Part 2 source access and licences (GFW non-commercial, Vantor CC BY-NC 4.0, ICIJ ODbL / CC BY-SA, Umbra and Wyvern CC BY 4.0, GLEIF and Safecast CC0, OFAC public domain) are in [multi-int.md](multi-int.md); Part 3 access, licences, and proxy rules are in [part3-hub.md](part3-hub.md); Part 4 platform reuse, source quotas, licences, and scope rules are in [part4.md](part4.md).
+LATTICE's own code is MIT. Tools listed above are not distributed here, so their licenses do not apply to this repository. If you integrate them, review their current terms: for example, ODIN is AGPL-3.0 per the spec, Neo4j Community has its own license, and Mattermost, Matrix, QGIS, SIERRA, and Maltego each have separate terms. Source-data terms are in [data-sources.md](data-sources.md); Part 2 source access and licences (GFW non-commercial, Vantor CC BY-NC 4.0, ICIJ ODbL / CC BY-SA, Umbra and Wyvern CC BY 4.0, GLEIF and Safecast CC0, OFAC public domain) are in [multi-int.md](multi-int.md); Part 3 access, licences, and proxy rules are in [part3-hub.md](part3-hub.md); Part 4 platform reuse, source quotas, licences, and scope rules are in [part4.md](part4.md); Part 5 source access facts, exclusions, join patterns, and guardrails are in [part5.md](part5.md).

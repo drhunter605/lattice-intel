@@ -31,6 +31,10 @@
     part4Mode: null,
     part4Loading: false,
     part4Error: null,
+    part5: null,
+    part5Mode: null,
+    part5Loading: false,
+    part5Error: null,
     layers: { alerts: true, thermal: true, seismic: true, news: true, outage: true, aoi: true, places: true },
     layerPanelOpen: false,
     toastTimer: null,
@@ -1498,6 +1502,202 @@
     }
   }
 
+  function p5Tone(status) {
+    if (status === 'promoted') return 'acid';
+    if (status === 'mundane_cause' || status === 'scope_rejected') return 'amber';
+    return 'idle';
+  }
+
+  function part5HeroHtml(p) {
+    const s = p.summary || {};
+    const stats = [
+      [s.source_total, 'Free-source slots'],
+      [s.join_patterns, 'Join patterns'],
+      [s.promoted, 'Promoted leads'],
+      [s.mundane_suppressed, 'Mundane held'],
+      [s.excluded_from_automation, 'Excluded from polling'],
+    ];
+    return `<header class="hub-hero">
+      <div class="hub-hero-main">
+        <span class="eyebrow">PART 5 / FREE MOSAIC TRIANGULATION / ${p.synthetic ? 'SYNTHETIC DEMO' : 'LIVE — EMPTY WHERE NOT STUBBED'}</span>
+        <h1>Join the planes. <em>Filter the noise.</em></h1>
+        <p>Part 5 joins bureaucracy, physics, movement, and ownership on the shared spine. It defines 23 free-source slots, 5 cross-plane join patterns, and mandatory guardrails: two independent planes, mundane-cause checks, and entity scope only. Every source is a stub or a manual slot; EOG VNF/VBD, Google Popular Times, and Strava Global Heatmap stay out of automated polling.</p>
+      </div>
+      <div class="hub-hero-stats">${stats.map(([value, label]) => `<div class="hub-stat"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join('')}</div>
+    </header>`;
+  }
+
+  function part5PatternsHtml(p) {
+    const patterns = p.join_patterns || [];
+    const rows = patterns.map((pattern) => `<article class="p5-pattern">
+      <div class="p4-item-head"><div><span class="hub-domain">JOIN PATTERN · ${esc(String(pattern.id || '').replace(/_/g, ' '))}</span><h3>${esc(pattern.name)}</h3></div>${hubChip(`${pattern.promoted_count ?? 0}/${pattern.case_count ?? 0} PROMOTED`, pattern.promoted_count ? 'acid' : 'idle')}</div>
+      <div class="p5-keyrow">${(pattern.join_keys || []).map((key) => `<span class="p5-key">${esc(key)}</span>`).join('')}</div>
+      <p>${esc(pattern.rule)}</p>
+      <div class="p4-contrib">${(pattern.sources || []).map((source) => `<span>${esc(source)}</span>`).join('')}</div>
+      <div class="p5-pattern-foot"><span>cases <b>${esc(pattern.case_count ?? 0)}</b></span><span>promoted <b>${esc(pattern.promoted_count ?? 0)}</b></span><span>mundane held <b>${esc(pattern.suppressed_count ?? 0)}</b></span><span>needs planes <b>${esc(pattern.needs_more_planes_count ?? 0)}</b></span></div>
+    </article>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">CROSS-PLANE MOSAIC JOIN KEYS / FIVE PATTERNS</span><h2>What joins to what?</h2></div>${hubChip(`${patterns.length} PATTERNS`, 'idle')}</div>
+      <p class="hub-note">Join keys are listed per pattern. Demo cases exercise each pattern with synthetic records only. Live mode has no plane records, so nothing is joined.</p>
+      <div class="p5-patterns">${rows}</div>
+    </article>`;
+  }
+
+  function part5GuardrailsHtml(p) {
+    const g = p.guardrails || {};
+    const gate = g.orthogonal_gate || {};
+    const mundane = g.mundane_cause_filter || {};
+    const scope = g.entity_scope || {};
+    const cost = g.local_cost || {};
+    const flags = Object.entries(mundane.vnp46_quality_flags || {}).map(([flag, label]) => `<span><b>${esc(flag)}</b> ${esc(label)}</span>`).join('');
+    const kp = mundane.kp_state || {};
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">MANDATORY GUARDRAILS / DISCONFIRMATION FIRST</span><h2>Promote only after the mundane is ruled out</h2></div>${hubChip(`${gate.promoted ?? 0} PROMOTED · ${mundane.suppressed_in_demo ?? 0} HELD`, 'amber')}</div>
+      <p class="hub-note">The mundane-cause filter runs before escalation. Entity scope is checked first; private-individual tracking dossiers are never accepted.</p>
+      <div class="p5-guard-grid">
+        <div class="p5-guard-box"><span class="eyebrow">ORTHOGONAL GATE</span><p>${esc(gate.rule || '')}</p><p class="hub-foot">Minimum planes: <b>${esc(gate.min_planes ?? 2)}</b> · promoted: <b>${esc(gate.promoted ?? 0)}</b> · held for more planes: <b>${esc(gate.held_for_more_planes ?? 0)}</b></p></div>
+        <div class="p5-guard-box"><span class="eyebrow">MUNDANE CAUSE FILTER</span><p>${esc(mundane.rule || '')}</p><div class="p5-flags">${flags}</div><p class="hub-foot">Kp threshold &lt; ${esc(mundane.kp_threshold ?? '—')} · current Kp ${esc(kp.value ?? '—')} (${esc(kp.status || 'unknown')}${kp.synthetic ? ', synthetic demo' : ''}) · NOTAM suppress: ${esc((mundane.notam_suppress_statuses || []).join(', '))} · also: ${esc((mundane.other_checks || []).join(', '))}</p></div>
+        <div class="p5-guard-box"><span class="eyebrow">ENTITY SCOPE ONLY</span><p>${esc(scope.rule || '')}</p><p class="hub-foot">Allowed: ${esc((scope.allowed_types || []).join(', '))} · rejected: ${esc((scope.forbidden_types || []).join(', '))} · accepted ${esc(scope.accepted ?? 0)} / rejected ${esc(scope.rejected ?? 0)}</p></div>
+        <div class="p5-guard-box"><span class="eyebrow">LOCAL COST</span><p>Data cost: <b>$${esc(cost.data_cost_usd ?? 0)}</b></p><p class="hub-foot">${esc(cost.note || '')}</p></div>
+      </div>
+    </article>`;
+  }
+
+  function part5ChangesHtml(p) {
+    const changes = p.changes_2026 || [];
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">2026 CHANGES &amp; OVERRIDES</span><h2>What moved this year</h2></div><span class="micro">${esc(changes.length)} NOTES</span></div>
+      <div class="p5-changes">${changes.map((change) => `<div class="p5-change"><strong>${esc(change.title)}</strong><span>${esc(change.detail)}</span></div>`).join('')}</div>
+    </article>`;
+  }
+
+  function part5CasesHtml(p) {
+    const cases = p.candidates || [];
+    const body = cases.map((c) => {
+      const pattern = (p.join_patterns || []).find((row) => row.id === c.pattern);
+      const patternName = pattern ? pattern.name : String(c.pattern || '').replace(/_/g, ' ');
+      const planes = (c.planes || []).map((plane) => `<div class="p5-plane">
+        <span class="p5-plane-tag is-${esc(plane.plane)}">${esc(plane.plane)}</span>
+        <div><strong>${esc(plane.source_name || plane.source)}</strong><span>${esc(plane.detail)}</span><em>group ${esc(plane.independent_group_id || '—')}${plane.echo_of ? ` · ECHO OF ${esc(plane.echo_of)}` : ''}</em></div>
+      </div>`).join('');
+      const targets = (c.targets || []).map((target) => `<span class="p5-target"><b>${esc(target.type)}</b> ${esc(target.name)}${target.identifier ? ` · <em>${esc(target.identifier)}</em>` : ''}</span>`).join('');
+      const checks = ((c.mundane || {}).checks || []).map((check) => `<span class="p5-checkline is-${check.pass === true ? 'ok' : check.pass === false ? 'fail' : 'na'}">${esc(check.check.replace(/_/g, ' '))} · ${esc(check.detail)}</span>`).join('');
+      const heldReasons = (c.status_reasons || []).map((reason) => `<span>${esc(reason)}</span>`).join('');
+      const suppress = c.status === 'mundane_cause'
+        ? `<div class="p5-suppressed"><b>SUPPRESSED · MUNDANE CAUSE</b>${(c.suppression_reasons || []).map((reason) => `<span>${esc(reason)}</span>`).join('')}</div>`
+        : '';
+      const held = !c.promoted && c.status !== 'mundane_cause' && (c.status_reasons || []).length
+        ? `<div class="p5-reasons"><b>WHY HELD</b>${heldReasons}</div>`
+        : '';
+      return `<details class="p5-case is-${esc(c.status)}" ${c.promoted ? 'open' : ''}>
+        <summary><div><span class="hub-domain">${esc(patternName)} · ${esc(c.case_id)}</span><h3>${esc(c.title)}</h3></div>${hubChip(String(c.status || '').replace(/_/g, ' '), p5Tone(c.status))}</summary>
+        <div class="p5-case-body">
+          <p>${esc(c.summary)}</p>
+          <div class="p5-targetrow">${targets}</div>
+          <div class="p5-keyrow">${(c.join_keys || []).map((key) => `<span class="p5-key">${esc(key)}</span>`).join('')}</div>
+          <div class="p5-plane-list">${planes}</div>
+          <div class="p5-checks">
+            <div><span class="eyebrow">ORTHOGONAL GATE</span><p>${esc((c.gate || {}).message || '')}</p><em>echo records ignored: ${esc((c.gate || {}).echo_records_ignored ?? 0)} · independent groups: ${esc((c.gate || {}).group_count ?? 0)}</em></div>
+            <div><span class="eyebrow">MUNDANE-CAUSE CHECKS</span>${checks}</div>
+          </div>
+          ${suppress}${held}
+          ${c.bis_rule_note ? `<div class="p5-note"><b>RULE WATCH</b><span>${esc(c.bis_rule_note)}</span></div>` : ''}
+          <p class="hub-foot">${esc(c.provenance_note || '')} Review route: ${esc(String(c.review_route || '').replace(/_/g, ' '))}. Intent asserted: ${esc(c.intent_asserted)}.</p>
+        </div>
+      </details>`;
+    }).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">CANDIDATE MOSAIC LEADS / SYNTHETIC DEMO</span><h2>${cases.length ? `${cases.length} candidates, ${p.summary.promoted} promoted` : 'No cross-plane candidates'}</h2></div>${hubChip(`${p.summary.promoted ?? 0} PROMOTED`, p.summary.promoted ? 'acid' : 'idle')}</div>
+      <p class="hub-note">${cases.length ? 'Promoted cases are review leads only, not proof of intent or wrongdoing. Held cases stay with human review. Expand a row for planes, join keys, and filter checks.' : 'Live Part 5 has no plane records. Every source is a stub or manual slot, so no join can run and no candidate is invented.'}</p>
+      <div class="p5-cases">${body || '<div class="hub-empty-inline">No cross-plane records in live mode. All 21 free-source stubs, the FCC manual web form slot, and the BIS rule watch return zero records.</div>'}</div>
+    </article>`;
+  }
+
+  function part5ExcludedHtml(p) {
+    const rows = p.excluded_automation || [];
+    const body = rows.map((row) => `<article class="p5-excluded">
+      <div class="p4-item-head"><div><h3>${esc(row.name)}</h3><span class="hub-mono">${esc(row.source_id)} · ${esc(row.automation)}</span></div>${hubChip('NOT POLLED · 0 RECORDS', 'amber')}</div>
+      <p>${esc(row.access)}</p>
+      <p class="p4-rule">${esc(row.note)}</p>
+      <p class="hub-foot">${esc((row.result || {}).message || '')}</p>
+    </article>`).join('');
+    return `<article class="hub-card hub-span-5">
+      <div class="hub-card-head"><div><span class="eyebrow">OUT OF AUTOMATED POLLING</span><h2>Paid or manual-only</h2></div>${hubChip(`${rows.length} EXCLUDED`, 'amber')}</div>
+      <p class="hub-note">EOG VNF/VBD, Google Popular Times, and Strava Global Heatmap stay out of automated polling. Stub only; no scrape, paid lookup, or mock.</p>
+      <div class="p5-excluded-list">${body}</div>
+    </article>`;
+  }
+
+  function part5SpineHtml(p) {
+    const spine = p.spine || {};
+    const items = spine.items || [];
+    return `<article class="hub-card hub-span-7">
+      <div class="hub-card-head"><div><span class="eyebrow">SHARED SPINE / REUSED FROM PARTS 2-4</span><h2>No second engine</h2></div>${hubChip(`${spine.reused_count ?? 0} REUSED`, 'acid')}</div>
+      <p class="hub-note">${esc(spine.note || '')}</p>
+      <div class="p5-spine">${items.map((item) => `<div class="p5-spine-row"><div><span class="hub-domain">${esc(item.owner)} · ${esc(String(item.id || '').replace(/_/g, ' '))}</span><strong>${esc(item.component)}</strong></div><em>${esc(item.evidence || '—')}</em><p>${esc(item.rule || '')}</p></div>`).join('')}</div>
+    </article>`;
+  }
+
+  function part5RegisterHtml(p) {
+    const register = p.register || {};
+    const sources = register.sources || [];
+    const statusChips = Object.entries(register.by_status || {}).map(([status, count]) => hubChip(`${count} ${status}`, hubTone(status))).join(' ');
+    const modules = Object.entries(register.by_module || {}).map(([module, counts]) => `<div class="hub-mod"><strong>${esc(module)}</strong><span>${Object.entries(counts).map(([status, count]) => `${esc(count)} ${esc(status)}`).join(' · ')}</span></div>`).join('');
+    const rows = sources.map((source) => `<tr><td>${esc(source.module)}</td><td><strong>${esc(source.name)}</strong></td><td>${hubChip(source.status, hubTone(source.status))}</td><td>${esc(source.plane || '—')}</td><td>${esc(source.automation || '—')}</td><td>${esc(source.access)}</td><td>${esc(source.license)}</td><td>${esc(source.note)}</td></tr>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">PART 5 SOURCE REGISTER</span><h2>${esc(register.total ?? 0)} slots, ${esc(p.summary.automated_polling_now ?? 0)} polled</h2></div><div class="hub-chip-row">${statusChips}</div></div>
+      <p class="hub-note">${esc(register.wired_note || '')}</p>
+      <div class="hub-mod-grid">${modules}</div>
+      <details class="hub-details"><summary>Full register table (${sources.length})</summary><div class="hub-scroll"><table class="hub-table"><thead><tr><th>Module</th><th>Source</th><th>Status</th><th>Plane</th><th>Automation</th><th>Access</th><th>License</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table></div></details>
+    </article>`;
+  }
+
+  function renderPart5() {
+    const host = $('#part5-inner');
+    if (!host) return;
+    const p = state.part5 && state.part5.mode === state.mode ? state.part5 : null;
+    if (!p) {
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 5 / FREE MOSAIC TRIANGULATION</span><h2>${state.part5Error ? 'Part 5 request failed.' : 'Loading Part 5…'}</h2><p>${esc(state.part5Error || 'Reading join patterns, candidate guardrails, source stubs, exclusions, and shared-spine reuse.')}</p>${state.part5Error ? `<button type="button" class="hub-btn" data-part5-retry>Retry</button> <button type="button" class="hub-btn" data-part5-demo>Open Demo</button>` : ''}</article>`;
+      return;
+    }
+    host.innerHTML = `${part5HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
+      ${part5PatternsHtml(p)}
+      ${part5GuardrailsHtml(p)}
+      ${part5ChangesHtml(p)}
+      ${part5CasesHtml(p)}
+      ${part5ExcludedHtml(p)}
+      ${part5SpineHtml(p)}
+      ${part5RegisterHtml(p)}
+    </div>`;
+  }
+
+  async function loadPart5(force = false) {
+    const mode = state.mode;
+    if (!force && state.part5 && state.part5Mode === mode) {
+      if (state.view === 'part5') renderPart5();
+      return;
+    }
+    state.part5Loading = true;
+    state.part5Error = null;
+    state.part5Mode = mode;
+    if (state.view === 'part5') renderPart5();
+    try {
+      const doc = await fetchJSON(`/api/part5?mode=${mode}`);
+      if (state.mode !== mode) return;
+      state.part5 = doc;
+      state.part5Mode = mode;
+    } catch (error) {
+      if (state.mode !== mode) return;
+      state.part5Error = error.message || 'Request failed';
+      state.part5 = null;
+    } finally {
+      if (state.mode === mode) {
+        state.part5Loading = false;
+        if (state.view === 'part5') renderPart5();
+      }
+    }
+  }
+
   function renderHub() {
     const host = $('#hub-inner');
     if (!host) return;
@@ -1616,9 +1816,9 @@
 
     host.innerHTML = `
       <header class="method-hero">
-        <span class="eyebrow">METHOD &amp; SOURCES / V0.4</span>
+        <span class="eyebrow">METHOD &amp; SOURCES / V0.5</span>
         <h1>One PIR. One schema. <em>Two tiers.</em></h1>
-        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter. The Part 3 Hub adds vertical source stubs, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, and ops plumbing. Part 4 adds free-source and OSS platform slots (MISP, OpenCTI, OpenAleph, GEM, Climate TRACE) plus the 2026 ADS-B and patent overrides on the same spine; every Part 4 external slot is a stub.</p>
+        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter. The Part 3 Hub adds vertical source stubs, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, and ops plumbing. Part 4 adds free-source and OSS platform slots (MISP, OpenCTI, OpenAleph, GEM, Climate TRACE) plus the 2026 ADS-B and patent overrides on the same spine; every Part 4 external slot is a stub. Part 5 adds a free mosaic triangulation layer with 23 source slots, 5 cross-plane join patterns, orthogonal/mundane/entity-scope guardrails, and 3 paid or manual-only sources excluded from automated polling; no Part 5 source is polled.</p>
       </header>
       <div class="method-grid">
         <article class="method-card full">
@@ -1878,6 +2078,7 @@
     if (state.view === 'tradecraft' && state.tradecraft && state.tradecraft.mode === state.mode) renderTradecraft();
     if (state.view === 'hub' && state.hub && state.hub.mode === state.mode) renderHub();
     if (state.view === 'part4' && state.part4 && state.part4.mode === state.mode) renderPart4();
+    if (state.view === 'part5' && state.part5 && state.part5.mode === state.mode) renderPart5();
   }
 
   function applyOverview(data, keepSelection = false) {
@@ -1963,6 +2164,9 @@
     state.part4 = null;
     state.part4Mode = null;
     state.part4Error = null;
+    state.part5 = null;
+    state.part5Mode = null;
+    state.part5Error = null;
     setLayerPanel(false);
     closeDetailRail();
     updateModeUI();
@@ -1972,6 +2176,7 @@
       if (state.view === 'tradecraft') await loadTradecraft(true);
       if (state.view === 'hub') await loadHub(true);
       if (state.view === 'part4') await loadPart4(true);
+      if (state.view === 'part5') await loadPart5(true);
     } catch (error) {
       state.mode = previous;
       state.selectedId = null;
@@ -1981,6 +2186,7 @@
       if (state.view === 'tradecraft') loadTradecraft(true);
       if (state.view === 'hub') loadHub(true);
       if (state.view === 'part4') loadPart4(true);
+      if (state.view === 'part5') loadPart5(true);
     }
   }
 
@@ -2004,6 +2210,9 @@
     state.part4 = null;
     state.part4Mode = null;
     state.part4Error = null;
+    state.part5 = null;
+    state.part5Mode = null;
+    state.part5Error = null;
     state.mode = 'live';
     setLayerPanel(false);
     closeDetailRail();
@@ -2026,6 +2235,7 @@
       if (state.view === 'tradecraft') loadTradecraft(true);
       if (state.view === 'hub') loadHub(true);
       if (state.view === 'part4') loadPart4(true);
+      if (state.view === 'part5') loadPart5(true);
     } catch (error) {
       state.mode = previousMode;
       state.selectedId = null;
@@ -2035,6 +2245,7 @@
       if (state.view === 'tradecraft') loadTradecraft(true);
       if (state.view === 'hub') loadHub(true);
       if (state.view === 'part4') loadPart4(true);
+      if (state.view === 'part5') loadPart5(true);
     } finally {
       state.collectRunning = false;
       workspace.classList.remove('is-busy');
@@ -2043,7 +2254,7 @@
   }
 
   function setView(view) {
-    if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'method'].includes(view)) return;
+    if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'part5', 'method'].includes(view)) return;
     state.view = view;
     $$('.view').forEach((section) => section.classList.toggle('is-active', section.id === `view-${view}`));
     $$('.nav-item').forEach((button) => {
@@ -2068,6 +2279,10 @@
       closeDetailRail();
       if (state.part4 && state.part4.mode === state.mode) renderPart4();
       loadPart4();
+    } else if (view === 'part5') {
+      closeDetailRail();
+      if (state.part5 && state.part5.mode === state.mode) renderPart5();
+      loadPart5();
     } else if (view === 'method') {
       renderMethod();
     } else if (view === 'cop' && map) {
@@ -2156,6 +2371,13 @@
       if (demo) setMode('demo');
     });
 
+    $('#part5-inner')?.addEventListener('click', (event) => {
+      const retry = event.target.closest('[data-part5-retry]');
+      if (retry) { loadPart5(true); return; }
+      const demo = event.target.closest('[data-part5-demo]');
+      if (demo) setMode('demo');
+    });
+
     $('#layers-btn')?.addEventListener('click', () => setLayerPanel(!state.layerPanelOpen));
     $('#layer-panel')?.addEventListener('click', (event) => {
       if (event.target.closest('[data-action="close-layers"]')) setLayerPanel(false);
@@ -2208,6 +2430,7 @@
       if (state.view === 'tradecraft') await loadTradecraft();
       if (state.view === 'hub') await loadHub();
       if (state.view === 'part4') await loadPart4();
+      if (state.view === 'part5') await loadPart5();
     } catch (error) {
       renderFatal(error);
       showToast(`Could not load overview: ${error.message}`, 'error', 8000);

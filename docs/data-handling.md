@@ -115,6 +115,15 @@ If a source is skipped, empty, late, or broken:
 - **2026 overrides.** ADS-B Exchange and airplanes.live are skipped for adsb.lol, OpenSky Network, adsb.fi, and AvioADSB. PatentsView is skipped (shutdown 2026-03-20) for USPTO Open Data Portal only. OpenCorporates is skipped for UK Companies House API (OGL v3.0) and Canada BODS. No ADS-B or patent connector is live.
 - **OPSEC and terms.** All Part 4 platform and source slots reuse the Part 3 `LATTICE_TARGET_PROXY` gate, HMAC cache keys, and export sanitizers. Free-source quotas and licences are recorded from the Part 4 specification and were not independently verified against provider sites; verify current terms before enabling a connector. MISP is AGPLv3 and OpenCTI is Apache 2.0; integrating or distributing them carries separate obligations.
 
+## 10d. Part 5 handling additions
+
+- **No Part 5 source is polled.** All 21 free-source stubs, the FCC ELS/EAS manual web form slot, and the BIS rule watch return `available: false`, `records: []`. Live Part 5 has zero candidates and zero records. Demo candidates are synthetic and prefixed `Synthetic —`.
+- **Paid and manual-only exclusions.** EOG VNF/VBD, Google Popular Times, and Strava Global Heatmap stay out of automated polling (`eligible_for_automation: false`, `automated_polling: false`, `paid_or_manual_only: true`). They are stubs only and are never scraped, bought, or mocked. EOG allows manual free-account import only; VBD historically lags 45 days on the free tier.
+- **Orthogonal gate.** A case is promoted only when at least 2 independent planes converge from 2 independent groups. Echo syndication (`echo_of` or `syndicated`) is ignored and does not count as another plane. Promotion creates a review lead only; it does not write Part 1 alerts or Part 2 claims and does not assert intent.
+- **Mundane-cause filter.** Runs before escalation. VNP46A2 `Mandatory_Quality_Flag` must be 0 (good); flags 2 (SZA 102–108°), 3 (eclipse), 4 (aurora), and 5 (glint) suppress. SWPC Kp ≥ 5, N/R/C NOTAMs canceled/cancelled/replaced, regional maintenance windows, and regional wind also suppress. Suppressed cases route to human review.
+- **Entity scope only.** Targets are limited to facility, vessel, aircraft, spectrum, company, and infrastructure. `private_individual`, `person`, unknown types, mixed sets containing them, and empty target sets are rejected. No private-individual tracking dossiers.
+- **Shared spine and local cost.** Part 5 reuses Splink ER, ICS 206-01 provenance, the human ACH queue, the AIS anti-spoofing gate, query OPSEC/cache, and Part 2 SWPC Kp. Data is $0; budget local disk and bandwidth for HDF5, GeoParquet, and raster caches and clip to AOIs. No Part 5 download or API call runs in v0.5.
+
 ## 11. Analyst use
 
 Before escalating a cue:

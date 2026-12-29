@@ -17,6 +17,7 @@ from .db import get_snapshot
 from .ingest import get_overview, run_live_ingest
 from .part3 import get_hub, run_er, submit_feedback
 from .part4 import get_part4
+from .part5 import get_part5
 from .seed import seed_demo_if_needed
 from .snapshots import capture_snapshot, snapshot_content
 from .tradecraft import get_tradecraft
@@ -114,6 +115,14 @@ def hub(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
 def part4(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
     try:
         return get_part4(mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/part5")
+def part5(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
+    try:
+        return get_part5(mode)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

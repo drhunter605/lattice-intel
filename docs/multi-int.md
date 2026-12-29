@@ -8,6 +8,8 @@ This page covers the **Part 2** build: a FollowTheMoney-compatible entity graph,
 
 **v0.4 note:** Part 4 adds free-source and OSS platform reuse slots on the same spine in the Part 4 screen and [part4.md](part4.md), plus 2026 ADS-B and patent overrides. It adds no Part 2 rows and no live Part 4 connectors.
 
+**v0.5 note:** Part 5 adds free mosaic triangulation on the same spine in the Part 5 screen and [part5.md](part5.md). It reuses Part 2 SWPC Kp and graph ownership tracing, adds no Part 2 rows, and polls no Part 5 source.
+
 No classified, clandestine, or restricted feeds are used.
 
 ## What is wired

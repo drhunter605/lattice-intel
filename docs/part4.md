@@ -2,6 +2,8 @@
 
 This page covers the **Part 4** build (v0.4). Part 4 adds a free-source and open-source platform layer on the **Part 3 shared spine**. It reuses existing open-source platforms before any custom rebuild, applies the 2026 ADS-B and patent overrides over Parts 1–3, and keeps paid, proprietary, and intent-inference functions out of scope as stubs.
 
+**v0.5 note:** Part 5 adds free mosaic triangulation on this shared spine, including 2026 changes for SAM.gov/FPDS.gov, ohsome 2.0, and UKSL. Part 4 counts and rules are unchanged; see [part5.md](part5.md).
+
 ## Status in v0.4
 
 **No Part 4 external source is live.** The Part 4 register has **32 rows across 11 modules**:

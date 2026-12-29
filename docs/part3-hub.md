@@ -4,6 +4,8 @@ This page covers the **Part 3** build (v0.3). It adds the remaining OSINT domain
 
 **v0.4 note:** Part 4 reuses this spine and applies the 2026 overrides (the `uspto_odp` note now skips PatentsView for USPTO Open Data Portal only). Part 3 counts and rules are unchanged; see [part4.md](part4.md).
 
+**v0.5 note:** Part 5 free mosaic triangulation reuses the same spine (Splink ER, ICS 206-01 provenance, ACH queue, AIS anti-spoofing gate, query OPSEC/cache) and adds 23 mostly stubbed source slots and 3 excluded paid/manual-only sources. Part 3 counts and rules are unchanged; see [part5.md](part5.md).
+
 ## Status in v0.3
 
 **Only the built-in snapshot SHA-256 path is wired in the Part 3 source register.** Everything else is one of:
