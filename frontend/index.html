@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LATTICE — Open-source all-source fusion</title>
+  <meta name="description" content="LATTICE fuses public proxy feeds into one corroborated intelligence cue. Prototype for a single PIR in the Strait of Hormuz corridor.">
+  <meta name="theme-color" content="#090d0e">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/fonts.css">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell" id="app">
+    <header class="topbar">
+      <button class="brand" type="button" data-view="cop" aria-label="LATTICE — open common operating picture">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 34 34" fill="none">
+            <rect x="1.5" y="1.5" width="31" height="31" rx="7" stroke="currentColor" stroke-opacity=".28"/>
+            <path d="M8 24.5 24.5 8" stroke="currentColor" stroke-width="1.2" stroke-opacity=".55"/>
+            <circle cx="10" cy="10" r="2.2" fill="currentColor"/>
+            <circle cx="17" cy="17" r="2.2" fill="currentColor"/>
+            <circle cx="24" cy="24" r="2.2" fill="currentColor"/>
+            <circle cx="24" cy="10" r="1.2" fill="currentColor" fill-opacity=".55"/>
+            <circle cx="10" cy="24" r="1.2" fill="currentColor" fill-opacity=".55"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">LATTICE</span>
+          <span class="brand-sub">Open-source fusion</span>
+        </span>
+      </button>
+
+      <nav class="topnav" aria-label="Primary">
+        <button class="nav-item is-active" type="button" data-view="cop">Common operating picture</button>
+        <button class="nav-item" type="button" data-view="brief">Daily brief</button>
+        <button class="nav-item" type="button" data-view="method">Method &amp; sources</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="mode-switch" role="group" aria-label="Dataset mode">
+          <button class="mode-btn is-active" type="button" data-mode="demo" title="Synthetic demo dataset">Demo</button>
+          <button class="mode-btn" type="button" data-mode="live" title="Stored results from live public feeds">Live</button>
+        </div>
+        <div class="clock" title="Coordinated Universal Time">
+          <span class="clock-label">UTC</span>
+          <span id="clock">--:--:--</span>
+        </div>
+        <button class="btn-collect" id="collect-btn" type="button">
+          <span class="collect-spinner" aria-hidden="true"></span>
+          <span class="collect-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none"><path d="M13.2 5.2A5.7 5.7 0 1 0 13.6 9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M13.4 1.8v3.6H9.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span id="collect-label">Collect live</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="notice-strip is-demo" id="notice-strip" role="status" aria-live="polite">
+      <div class="notice-left">
+        <span class="notice-marker" aria-hidden="true"></span>
+        <span id="notice-text">Loading dataset…</span>
+      </div>
+      <div class="notice-right" id="notice-right"></div>
+    </div>
+
+    <main class="workspace" id="workspace">
+      <!-- Common operating picture -->
+      <section class="view cop-view is-active" id="view-cop" aria-label="Common operating picture">
+        <aside class="rail rail-left" id="left-rail" aria-label="PIR and signals">
+          <div class="rail-scroll">
+            <section class="pir-card" id="pir-card" aria-label="Priority intelligence requirement"></section>
+            <section class="metrics-grid" id="metrics-grid" aria-label="Current snapshot"></section>
+            <section class="feed-block" aria-label="Corroborated alerts">
+              <div class="block-head">
+                <h2>Corroborated alerts</h2>
+                <span class="count-badge coral" id="multi-count">0</span>
+              </div>
+              <div class="card-stack" id="alert-list"></div>
+            </section>
+            <section class="feed-block" aria-label="Unconfirmed signals">
+              <div class="block-head">
+                <h2>Unconfirmed signals</h2>
+                <span class="count-badge" id="signal-count">0</span>
+              </div>
+              <div class="card-stack" id="signal-list"></div>
+            </section>
+            <section class="gap-card" id="left-gaps" aria-label="Collection gaps"></section>
+          </div>
+        </aside>
+
+        <section class="map-shell" id="map-shell" aria-label="Map">
+          <div id="map" aria-label="Map of the Strait of Hormuz corridor"></div>
+          <div class="map-topline">
+            <div class="map-heading">
+              <span class="eyebrow">PIR-01 / GEOINT VIEW</span>
+              <h2 id="map-title">Strait of Hormuz corridor</h2>
+            </div>
+            <div class="map-tools">
+              <button class="tool-btn square" id="zoom-out-btn" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+              <button class="tool-btn square" id="zoom-in-btn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+              <button class="tool-btn" id="recenter-btn" type="button" title="Fit the AOI">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5.5 2H2v3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/></svg>
+                <span>Recenter</span>
+              </button>
+              <button class="tool-btn" id="layers-btn" type="button" aria-expanded="false" aria-controls="layer-panel">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m8 1.8 6 3.1L8 8 2 4.9l6-3.1Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="m2.6 8 5.4 2.8L13.4 8M2.6 11l5.4 2.8L13.4 11" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Layers</span>
+                <span class="layers-count" id="layers-count">0</span>
+              </button>
+            </div>
+          </div>
+
+          <aside class="layer-panel" id="layer-panel" hidden aria-label="Map layers"></aside>
+
+          <div class="map-legend" id="map-legend">
+            <div class="legend-items" id="legend-items"></div>
+            <div class="map-nonspatial" id="map-nonspatial"></div>
+          </div>
+
+          <div class="map-attribution">Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics</div>
+
+          <div class="timeline-card" id="timeline-card" aria-label="Raw signal volume over 24 hours">
+            <div class="timeline-meta">
+              <span class="eyebrow">RAW SIGNAL ACTIVITY</span>
+              <strong>Last 24 h</strong>
+              <span class="micro" id="timeline-summary"></span>
+            </div>
+            <div class="timeline-plot">
+              <div class="timeline-bars" id="timeline-bars"></div>
+              <div class="timeline-axis"><span>−24 h</span><span>−12 h</span><span>now</span></div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="rail rail-right" id="right-rail" aria-label="Alert detail">
+          <div id="detail-content" class="detail-host"></div>
+        </aside>
+      </section>
+
+      <!-- Daily brief -->
+      <section class="view brief-view" id="view-brief" aria-label="Daily brief">
+        <div class="brief-layout" id="brief-layout"></div>
+      </section>
+
+      <!-- Method and sources -->
+      <section class="view method-view" id="view-method" aria-label="Method and sources">
+        <div class="method-inner" id="method-inner"></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

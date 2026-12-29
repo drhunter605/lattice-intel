@@ -1,0 +1,233 @@
+"""Ingestion job and overview assembly. The API and UI never call feeds directly."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Callable
+
+import httpx
+
+from .config import (
+    CATEGORY_META,
+    PIR,
+    REQUEST_TIMEOUT_SECONDS,
+    SCORE_WEIGHTS,
+    SOURCE_CATALOG,
+    TECTONIC_SEISMIC_WEIGHT,
+    source_name,
+)
+from .connectors import fetch_firms, fetch_gdelt, fetch_ioda, fetch_usgs
+from .connectors.base import ConnectorResult
+from .db import (
+    add_ingest_run,
+    delete_alert_rows,
+    get_event_rows,
+    init_db,
+    insert_alerts,
+    latest_runs,
+    list_events,
+    load_alerts,
+    prune_events,
+    upsert_events,
+)
+from .normalize import to_iso, utcnow
+from .scoring import build_alerts_from_events
+from .seed import seed_demo_if_needed
+
+CONNECTORS: list[tuple[str, Callable[[httpx.Client, datetime], ConnectorResult]]] = [
+    ("firms_viirs", fetch_firms),
+    ("usgs_quake", fetch_usgs),
+    ("gdelt_doc", fetch_gdelt),
+    ("ioda", fetch_ioda),
+]
+
+USER_AGENT = "LATTICE-OSINT/0.1 (public-data research prototype)"
+
+
+def _rebuild_alerts(dataset: str, now: datetime) -> list[dict[str, Any]]:
+    alerts = build_alerts_from_events(get_event_rows(dataset), now)
+    delete_alert_rows(dataset)
+    insert_alerts(dataset, alerts)
+    return alerts
+
+
+def run_live_ingest() -> dict[str, Any]:
+    """Poll all wired connectors, store normalized events, rebuild live alerts."""
+    init_db()
+    now = utcnow()
+    results: list[dict[str, Any]] = []
+    with httpx.Client(
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        follow_redirects=True,
+        headers={"User-Agent": USER_AGENT},
+    ) as client:
+        for source, fetch in CONNECTORS:
+            started = utcnow()
+            try:
+                result = fetch(client, now)
+            except Exception as exc:  # one broken feed must not stop the job
+                result = ConnectorResult(
+                    status="error",
+                    message=f"{type(exc).__name__}: {str(exc)[:240]}",
+                )
+            finished = utcnow()
+            stored = 0
+            if result.status == "ok" and result.events:
+                stored = upsert_events("live", result.events, now)
+            add_ingest_run(
+                dataset="live",
+                source=source,
+                started_at=started,
+                finished_at=finished,
+                status=result.status,
+                fetched=result.fetched,
+                stored=stored,
+                message=result.message,
+            )
+            results.append(
+                {
+                    "source": source,
+                    "source_name": source_name(source),
+                    "status": result.status,
+                    "fetched": result.fetched,
+                    "stored": stored,
+                    "message": result.message,
+                }
+            )
+
+    prune_events("live", older_than_days=7, now=now)
+    alerts = _rebuild_alerts("live", now)
+    multi = sum(1 for alert in alerts if alert["tier"] == "multi-source")
+    return {
+        "finished_at": to_iso(utcnow()),
+        "connectors": results,
+        "events_24h": len(list_events("live", since_hours=PIR["lookback_hours"], now=now)),
+        "alerts": len(alerts),
+        "multi_source_alerts": multi,
+    }
+
+
+def _build_data_gaps(mode: str, runs: list[dict[str, Any]]) -> list[str]:
+    gaps: list[str] = []
+    if mode == "demo":
+        gaps.append(
+            "Synthetic demo dataset — all signals are illustrative and must not be read "
+            "as live reporting."
+        )
+        gaps.append(
+            "Cloudflare Radar, adsb.lol, CelesTrak, Copernicus imagery, and ACLED/UCDP "
+            "are reference-only in v0.1 and are not in the PIR-01 trigger loop."
+        )
+        return gaps
+
+    if not runs:
+        gaps.append(
+            "No live collection has run yet. Use “Collect live” or start the scheduler "
+            "to poll the wired feeds."
+        )
+    run_by_source = {run["source"]: run for run in runs}
+    for source, _ in CONNECTORS:
+        run = run_by_source.get(source)
+        if run is None:
+            gaps.append(f"{source_name(source)} — no ingest run recorded.")
+        elif run["status"] in {"skipped", "error"}:
+            gaps.append(f"{source_name(source)} — {run['message']}")
+    if not any(run["status"] == "ok" for run in runs):
+        gaps.append(
+            "No wired feed returned usable events in the latest run. Empty feeds are "
+            "unknowns, not negative findings."
+        )
+    return gaps
+
+
+def get_overview(mode: str = "demo") -> dict[str, Any]:
+    if mode not in {"demo", "live"}:
+        raise ValueError("mode must be 'demo' or 'live'")
+    init_db()
+    if mode == "demo":
+        seed_demo_if_needed()
+    now = utcnow()
+    events = list_events(mode, since_hours=PIR["lookback_hours"], now=now, limit=500)
+    alerts = load_alerts(mode, now)
+    # Keep the view inside the PIR lookback even if an old alert row survived.
+    alerts = [
+        alert
+        for alert in alerts
+        if (now.timestamp() - _iso_ts(alert["window_end"])) <= PIR["lookback_hours"] * 3600 + 60
+    ]
+    multi = [alert for alert in alerts if alert["tier"] == "multi-source"]
+    signals = [alert for alert in alerts if alert["tier"] != "multi-source"]
+    runs = latest_runs(mode)
+    gaps = _build_data_gaps(mode, runs)
+
+    counts_by_category: dict[str, int] = {}
+    for event in events:
+        counts_by_category[event["category"]] = counts_by_category.get(event["category"], 0) + 1
+    nonspatial = sum(1 for event in events if event["location_precision"] != "point")
+    sources_in_view = len({event["source"] for event in events})
+    latest_observation = max((event["observed_at"] for event in events), default=None)
+
+    run_by_source = {run["source"]: run for run in runs}
+    sources = []
+    for item in SOURCE_CATALOG:
+        copy = dict(item)
+        run = run_by_source.get(item["id"])
+        copy["latest_run"] = (
+            {
+                "status": run["status"],
+                "message": run["message"],
+                "stored": run["stored"],
+                "finished_at": run["finished_at"],
+            }
+            if run
+            else None
+        )
+        sources.append(copy)
+
+    return {
+        "generated_at": to_iso(now),
+        "mode": mode,
+        "dataset_label": "Synthetic demo" if mode == "demo" else "Live public feeds",
+        "pir": PIR,
+        "category_meta": CATEGORY_META,
+        "scoring": {
+            "category_weights": SCORE_WEIGHTS,
+            "tectonic_seismic_weight": TECTONIC_SEISMIC_WEIGHT,
+            "convergence_bonus": 14,
+            "tight_25km_bonus": 6,
+            "tight_50km_bonus": 3,
+            "recency_bonuses": {"1h": 8, "3h": 5, "6h": 2},
+            "tiers": {
+                "unconfirmed": "Single raw feed spike, or only one corroborating source type.",
+                "multi-source": "Two or more independent source types inside the radius and time window.",
+            },
+        },
+        "metrics": {
+            "multi_source_alerts": len(multi),
+            "unconfirmed_signals": len(signals),
+            "raw_events_24h": len(events),
+            "sources_in_view": sources_in_view,
+            "latest_observation": latest_observation,
+            "data_gaps": len(gaps),
+            "nonspatial_events": nonspatial,
+        },
+        "alerts": multi,
+        "signals": signals,
+        "events": events,
+        "category_counts": counts_by_category,
+        "runs": runs,
+        "sources": sources,
+        "data_gaps": gaps,
+        "caveats": [
+            "A thermal anomaly is never classified as a strike.",
+            "Seismic signals are weak corroboration in this tectonic AOI.",
+            "Multiple items from one feed count once for tiering.",
+            "AOI-scoped feeds corroborate in time only; they have no point geometry.",
+        ],
+    }
+
+
+def _iso_ts(value: str) -> float:
+    from .normalize import from_iso
+
+    return from_iso(value).timestamp()
