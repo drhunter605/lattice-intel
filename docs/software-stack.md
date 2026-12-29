@@ -12,6 +12,7 @@ The build spec maps classified software layers to open-source replacements. This
 | Order of battle / events (MIDB / MARS) | GDELT (15-min), ACLED (myACLED), UCDP (free API with token) | **Wired in part** | GDELT DOC 2.0 is wired for wire-velocity signals. ACLED and UCDP are reference-only and listed as baseline/validation sources. No order-of-battle units or equipment tables are included. |
 | Collection management (PRISM) | CelesTrak public TLEs + pass-prediction scripts over the AOI | **Mapped only** | CelesTrak appears in the source register as `reference`. There is no TLE fetch or pass predictor. Public and commercial satellites only. |
 | Briefing stack (PowerPoint) | LibreOffice, automated Markdown/HTML reports, or StoryMaps-style interactive briefs | **Included (automated output)** | The brief view is a print-ready HTML page; the same content is downloadable as Markdown. No LibreOffice or slide deck is generated. Long-form narrative sections are intentionally capped. |
+| OSINT tradecraft / entity graph (Palantir Gaia, Analyst's Notebook) | FollowTheMoney-compatible entities, links, and claims; evidence snapshots; Admiralty 6×6; ACH; independent-source gate | **Included (Part 2 core)** | SQLite tables and a Tradecraft view are implemented. The shadow-fleet case is synthetic demo data; live claims cannot be posted through the API yet. See [multi-int.md](multi-int.md). |
 
 ## Proxy feed coverage in this repo
 
@@ -20,14 +21,27 @@ The build spec maps classified software layers to open-source replacements. This
 | Thermal / strike warning | NASA FIRMS VIIRS 375 m | **Wired** (needs free `FIRMS_MAP_KEY`). Never treated as a strike. |
 | Seismic cross-reference | USGS Earthquake Catalog | **Wired**, keyless, M2.5+ in AOI. Weak corroboration in this tectonic AOI. |
 | Internet / grid disruption | Georgia Tech IODA | **Wired**, keyless, country-level BGP/network outage events for IRN, ARE, OMN. |
-| Internet disruption (second feed) | Cloudflare Radar | **Reference only.** Needs `CLOUDFLARE_RADAR_TOKEN`; not wired in v0.1. |
+| Internet disruption (second feed) | Cloudflare Radar | **Reference only.** Needs `CLOUDFLARE_RADAR_TOKEN`; not wired in v0.2. |
 | Narrative velocity | GDELT DOC 2.0 | **Wired**, keyless, rate-limited. One source for tiering. |
 | GNSS jamming | gpsjam.org methodology (aircraft NIC aggregated onto H3 hexes) | **Not included.** No flight data or H3 code in this repo. |
 | Air order of battle | adsb.lol or ADS-B Exchange | **Reference only.** Not wired; PIR-01 is scoped to maritime disruption. |
 | Maritime order of battle | AISHub or Open Waters AIS | **Not included.** The spec says not to use aisstream.io (permanent shutdown 2026-12-31; no new keys); LATTICE does not. |
 | Overhead imagery / SAR | Copernicus Data Space (Sentinel-1 SAR, Sentinel-2 optical), ASF Vertex, Off-Nadir Delta | **Reference only.** The brief recommends an imagery check after a multi-source cue; it does not fetch scenes. |
 | Human-verified conflict baseline | ACLED, UCDP | **Reference only.** Slower cadence; respect ACLED's non-commercial research license. |
-| Collection planning | CelesTrak public TLEs | **Reference only.** No pass prediction. |
+| Collection planning | CelesTrak public TLEs | **Reference only.** No pass prediction. GP/TLE epoch diffing is also a Part 2 Space register row. |
+
+## Part 2 multi-INT coverage
+
+| Module | Spec sources | Status in v0.2 |
+|---|---|---|
+| Space / EW | NOAA SWPC Kp | **Wired**, keyless, filter state only (not an event). Kp >= 5 or stale > 60 min suppresses GNSS/RIPE-style outage cues. |
+| Space | CelesTrak, SatNOGS DB, NCEI archive, gpsjam H3 method | **Reference only.** No TLE fetch, RF poll, or GNSS-jamming connector. |
+| Maritime / Undersea | GFW, Equasis, Open Waters / AISHub / Digitraffic / Kystverket, Rynda / VesselFinder, GEBCO_2026, TeleGeography cable map | **Reference only.** No AIS socket, GFW poll, registry lookup, or cable geometry import. aisstream.io is excluded. |
+| Ground | Copernicus DEM, ESA WorldCover, OSM Overpass, Umbra, Vantor | **Reference only.** Ground route trigger reports missing inputs; no route scoring or raster download. |
+| SIGINT / RF / Cyber | RIPE Atlas, abuse.ch URLhaus / ThreatFox, KiwiSDR | **Reference only.** No RIPE v1, no URLhaus polling, no KiwiSDR scraping. |
+| MASINT | EarthScope, Safecast, OpenAQ, Wyvern, Constellr | **Reference only.** Seismic input marks the MASINT ACH queue inputs as missing; it does not queue a case. |
+| FININT | OpenSanctions, OFAC SDN static lists, GLEIF, US records, ICIJ | **Reference only.** Demo shadow-fleet case uses a synthetic sanctions match. No fuzzy screening or ownership resolution. |
+| Tradecraft | Snapshot capture, Admiralty 6×6, ACH, 2-group gate | **Included.** Snapshots cap at 5 MB, block non-public hosts and unsafe redirects, and verify SHA-256 on read. |
 
 ## Why the new UI and not ODIN / ATAK?
 
@@ -42,7 +56,11 @@ The spec allows ODIN, TAK, or a lightweight web map. A browser console was chose
 5. **Imagery handoff:** deep links to Copernicus Browser or ASF Vertex using the alert footprint and time window.
 6. **GEOINT enrichment:** QGIS viewshed and range rings on free DEMs, stored as static reference layers, not live telemetry.
 7. **COP bridge:** CoT or GeoJSON export for ATAK, ODIN, or another map client.
+8. **First keyed Part 2 feeds:** Global Fishing Watch for encounters / loitering / SAR, Equasis for IMO -> owner, and OFAC or OpenSanctions for screening. Add an authenticated write path for entities, links, and claims before loading live rows.
+9. **Reference geometry:** TeleGeography cable geometry, GEBCO terrain, ESA WorldCover, and OSM Overpass. Keep them as static layers, separate from live telemetry.
+10. **Filter consumers:** a GNSS-jamming or RIPE Atlas read-only connector that checks the stored SWPC Kp state before raising an outage cue.
+11. **Snapshot retention and access control:** add authentication, an audit log, retention limits, and deletion before handling real personal data or restricted material.
 
 ## Licensing of external tools
 
-LATTICE's own code is MIT. Tools listed above are not distributed here, so their licenses do not apply to this repository. If you integrate them, review their current terms: for example, ODIN is AGPL-3.0 per the spec, Neo4j Community has its own license, and Mattermost, Matrix, QGIS, SIERRA, and Maltego each have separate terms. Source-data terms are in [data-sources.md](data-sources.md).
+LATTICE's own code is MIT. Tools listed above are not distributed here, so their licenses do not apply to this repository. If you integrate them, review their current terms: for example, ODIN is AGPL-3.0 per the spec, Neo4j Community has its own license, and Mattermost, Matrix, QGIS, SIERRA, and Maltego each have separate terms. Source-data terms are in [data-sources.md](data-sources.md); Part 2 source access and licences (GFW non-commercial, Vantor CC BY-NC 4.0, ICIJ ODbL / CC BY-SA, Umbra and Wyvern CC BY 4.0, GLEIF and Safecast CC0, OFAC public domain) are in [multi-int.md](multi-int.md).

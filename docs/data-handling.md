@@ -18,6 +18,8 @@ Every observation becomes a `NormalizedEvent` with at least:
 
 Each event also stores its original source identifier, precision, and a small `raw` object. Original URLs are preserved in evidence rows so an analyst can read the primary item. Text is cleaned but not rewritten.
 
+Part 2 records use separate FollowTheMoney-compatible tables (`entities`, `links`, `claims`, `snapshots`, `ach_cases`) under the same dataset split. Every claim carries an Admiralty source and credibility grade, an `independent_group_id`, and a `snapshot_hash`. Snapshot bytes are stored so the SHA-256 can be re-verified on read. Raw snapshot content is never returned in list or Tradecraft payloads.
+
 ## 3. Confidence tiers
 
 | Tier | Rule |
@@ -61,6 +63,7 @@ If a source is skipped, empty, late, or broken:
 - Do not fill the gap with synthetic values, a previous value, a regional average, or a guessed position.
 - Do not read an empty feed as a negative finding. It is an unknown.
 - Demo data is labelled as synthetic in the UI, API, and brief, and is stored under a separate dataset. It never fills a live gap.
+- The same rule applies to Part 2. If SWPC is missing or older than 60 minutes, live Kp is `unknown` or `stale` and the filter is inactive; the synthetic demo Kp value is never copied into `live`. If a keyed maritime, finance, imagery, or MASINT source is not wired, the Tradecraft screen says so with an explicit gap; no placeholder claims or snapshots are created for it.
 
 ## 8. Reference layers versus live telemetry
 
@@ -75,6 +78,8 @@ If a source is skipped, empty, late, or broken:
 - ACLED: free tier is for non-commercial research only. It is not wired. Do not integrate ACLED data into a commercial offering without a separate license.
 - adsb.lol: archives are ODbL 1.0. It is not wired.
 - Copernicus, ASF, Off-Nadir Delta, CelesTrak, Cloudflare Radar, AIS Hub/Open Waters AIS, and UCDP each have their own terms. Review them before adding a connector.
+- Part 2 licence rules on the register stay attached to every source: Global Fishing Watch is non-commercial with citation; Vantor is CC BY-NC 4.0; ICIJ is ODbL / CC BY-SA with citation to ICIJ. Umbra and Wyvern are CC BY 4.0; GLEIF and Safecast are CC0; OFAC and US government records are public domain; ESA WorldCover is CC BY 4.0. Keyless access does not override a licence.
+- LATTICE does not use aisstream.io (shutdown 2026-12-31 UTC), RIPE Atlas v1, or KiwiSDR scraping. Do not add them.
 - Do not remove the map attribution or the source credit lines.
 
 ## 10. Data lifecycle
@@ -82,6 +87,9 @@ If a source is skipped, empty, late, or broken:
 - **Demo:** generated relative to the time of the first seed in a database; refreshed when older than six hours. Stored in dataset `demo`.
 - **Live:** stored in dataset `live`. Re-polling updates matching rows by stable external IDs. Events older than seven days are pruned at the end of each live run.
 - **Alerts:** live alerts are rebuilt from live events after every run. Overview filters alerts to the 24 h lookback.
+- **Kp state:** one `environment_state` row per dataset (`kind = 'kp'`), overwritten by each SWPC run or the demo seed.
+- **Snapshots:** stored in `snapshots` with the raw bytes and SHA-256 key. Re-capturing identical bytes updates the same row. They are dataset-scoped and are not pruned automatically. There is no delete endpoint yet; remove rows through SQLite if a retention policy requires it.
+- **Tradecraft claims and entities:** demo rows are reseeded if missing on a database made before v0.2. Live rows are not created in v0.2 because no write API exists. They are not pruned automatically.
 - **Secrets:** `FIRMS_MAP_KEY` and other environment values stay in `.env` or the process environment. `.env` is gitignored. Keys are never written to the database, API responses, logs, or briefs.
 - **Exports:** a downloaded Markdown brief contains only public-source material and carries the public-source classification line. Synthetic demo briefs say so.
 
@@ -92,13 +100,35 @@ Before escalating a cue:
 1. Read the data gaps and source timestamps.
 2. Read the primary wire items and check whether they repeat one report.
 3. Check thermal anomalies against fire, flare, and industrial-heat records.
-4. Seek an independent second source type. Do not lower thresholds to manufacture convergence.
-5. Attribute uncertainty in plain language: "unconfirmed", "single-source", "does not meet the rule", "data gap", "tectonic seismicity".
+4. Seek an independent second source type. Do not lower thresholds to manufacture convergence. In the Tradecraft view, check that the gate's independent group count is real and that syndicated copies share one group ID.
+5. Check Admiralty grades, snapshot hash verification, and the ACH matrix before treating a claim as a finding. A lead ACH hypothesis is still a judgement, not proof.
+6. Before accepting a GNSS-jamming or outage claim, check the Kp card. When Kp is >= 5 or the reading is stale, do not flag jamming from those cues.
+7. Attribute uncertainty in plain language: "unconfirmed", "single-source", "does not meet the rule", "data gap", "tectonic seismicity", "synthetic demo".
 
-## 12. Known limitations
+## 12. Part 2 tradecraft rules
+
+- **Snapshots:** capture the bytes or supplied text, store the SHA-256, and keep `captured_at`, official status, and forgeability. A verified hash proves the stored bytes are unchanged. It does not prove the page is authentic, official, or true. `official_status` and `forgeability` are analyst-entered fields.
+- **SSRF protection:** snapshot URL fetches accept only `http` and `https`, resolve the host, and reject private, loopback, link-local, multicast, reserved, and unspecified addresses. Every redirect hop is re-checked, up to 3 hops. Content is capped at 5 MB.
+- **Admiralty:** every claim needs an A–F source reliability grade and a 1–6 information credibility grade. The labels are defined in [multi-int.md](multi-int.md).
+- **ACH:** claims are marked consistent, inconsistent, or N/A for each hypothesis. Ranking puts fewest inconsistent first, then most consistent. ACH is an aid to judgement, not a truth machine.
+- **Gate:** two or more independent groups are required. A syndicated copy keeps the original group ID and counts once. Do not create a new group ID for a copy.
+- **Space weather:** Kp >= 5 or stale > 60 min suppresses GNSS/RIPE-style outage cues. A storm never confirms jamming; quiet Kp never proves that jamming is absent.
+- **Screening is not designation:** a synthetic or automated sanctions match is a lead. Confirm against the official OFAC or OpenSanctions record before calling an entity sanctioned.
+- **Synthetic demo isolation:** the demo case uses fake names, IDs, claims, snapshots, and Kp. Demo rows stay in `demo`; live views never show them. A live snapshot capture does not create a live claim or case.
+
+## 13. Personal data and privacy
+
+- `Person` is a valid entity type and claims can contain personal data. The demo person is synthetic.
+- For real personal data: define a lawful basis, collect the minimum fields needed, set retention and deletion rules, restrict access, and redact before publication or sharing. A DPIA may be required in some jurisdictions.
+- This prototype has no authentication, role-based access, audit trail, or export/erasure workflow. Do not load real personal data into a shared or public deployment without adding those controls first.
+- Snapshot content can contain personal data or copyrighted material. Capture only what the analytic task requires, store it under the same retention rules, and respect the source licence.
+
+## 14. Known limitations
 
 - The 0-100 score is a heuristic ordering aid, not a probability and not an ICD 203 confidence estimate.
 - The brief is an automated draft. It is concise by design and can miss context. A human analyst owns the final product.
-- Source coverage is partial by design and visible as gaps. The four wired feeds do not cover AIS, ADS-B, GNSS interference, or imagery.
+- Source coverage is partial by design and visible as gaps. The four wired event feeds plus SWPC Kp do not cover AIS, ADS-B, GNSS interference, imagery, or any keyed Part 2 source. Twenty-two Part 2 register rows are reference-only.
 - Everything is scoped to one AOI. Shared upstream data, translation errors, and GDELT indexing lag can affect results.
-- No authentication or audit trail exists in v0.1. Do not expose the app or database to untrusted users.
+- The shadow-fleet trigger is exercised on synthetic data. It is not connected to real vessels, cables, registries, or sanctions lists.
+- Ground route scoring and the MASINT ACH queue report missing inputs only; they do not compute routes or queue ACH cases.
+- No authentication or audit trail exists in v0.2. Do not expose the app or database to untrusted users.

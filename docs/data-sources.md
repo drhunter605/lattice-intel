@@ -4,8 +4,10 @@ LATTICE uses public proxy feeds only. No classified sensors, raw intercepts, or 
 
 Status values:
 
-- **wired**: polled by `run_live_ingest`, stored as normalized events, and included in scoring.
-- **reference**: listed in the source register and on the Method screen, but not polled. No events are created from these sources.
+- **wired**: polled by `run_live_ingest`. Event feeds are stored as normalized events and included in scoring. NOAA SWPC Kp is wired as a filter state; it creates no events.
+- **reference**: listed in the source register and on the Method / Tradecraft screens, but not polled. No events, claims, or snapshots are created from these sources.
+
+The Part 2 multi-INT register has 23 rows: 1 wired (SWPC) and 22 reference-only. Its per-source access, licence, and handling notes are in [multi-int.md](multi-int.md).
 
 ## Wired sources
 
@@ -15,6 +17,7 @@ Status values:
 | USGS Earthquake Catalog | Shallow seismic proxy (`seismic`) | `backend/connectors/usgs.py` | `earthquake.usgs.gov/fdsnws/event/1/query`, GeoJSON | None | Near real-time; last 24 h on each run | M2.5+, inside AOI bbox, limit 50. Carries magnitude, depth, and USGS link. In the Zagros-Makran fold belt, seismicity is common; weight is 8 and it cannot create a multi-source tier alone. |
 | GDELT DOC 2.0 | Narrative velocity / wire activity (`news`) | `backend/connectors/gdelt.py` | `api.gdeltproject.org/api/v2/doc/doc`, article list mode | None | GDELT updates every 15 min; one request per 5 s courtesy limit | Query defaults to Hormuz / Bandar Abbas / Gulf of Oman plus maritime-security terms; 24 h timespan, up to 40 records, sorted by hybrid relevance. Default URL dedupe. Retries once after 6 s on HTTP 429. All items are **AOI-scoped** with no point geometry and count as one source regardless of article count. |
 | Georgia Tech IODA | Internet disruption proxy (`outage`) | `backend/connectors/ioda.py` | `api.ioda.inetintel.cc.gatech.edu/v2/outages/events` | None | Minutes; last 24 h on each run | Queries country entities `IRN`, `ARE`, `OMN`; keeps country-level events only and drops `geoasn` children. Country scope has no point geometry, so these are **AOI-scoped** signals. |
+| NOAA SWPC planetary K index | Space weather / GNSS filter | `backend/connectors/swpc.py` | `services.swpc.noaa.gov/json/planetary_k_index_1m.json` | None | 1-min product; latest row on each run | Global Kp, not an AOI point. Prefers `estimated_kp`, then `kp_index`. Stored as `environment_state` (`kind = 'kp'`), not as an event. Fresh Kp >= 5 or age > 3600 s is shown on the Tradecraft screen; a fresh storm sets the suppression filter, a stale value does not. Kp never confirms jamming. |
 
 ### What a live run actually queries
 
@@ -22,25 +25,30 @@ Status values:
 - **USGS:** bbox 24-28 N, 54-59 E, start = now - 24 h, end = now, `minmagnitude=2.5`, `limit=50`.
 - **GDELT:** `query=GDELT_QUERY`, `mode=artlist`, `maxrecords=40`, `format=json`, `timespan=24h`, `sort=hybridrel`.
 - **IODA:** `from` = now - 24 h, `until` = now, `entityType=country`, `entityCode` in `IRN, ARE, OMN`, `limit=20` each.
+- **SWPC:** `https://services.swpc.noaa.gov/json/planetary_k_index_1m.json`; the newest row at or near now is stored as Kp state for the live dataset.
 
 ## Reference sources (not polled)
 
-| Source | Spec role | Why it is not wired in v0.1 | License or terms to respect | Integration note |
+| Source | Spec role | Why it is not wired in v0.2 | License or terms to respect | Integration note |
 |---|---|---|---|---|
 | Cloudflare Radar | Second regional DNS/web traffic drop proxy | Requires an API token; IODA already covers the outage category | Cloudflare API terms | Add as another `outage` connector when a token is available. Two feeds in the same category would still need an independence check before counting as 2 corroborating types. |
 | adsb.lol | Air order-of-battle proxy; tanker/AWACS darkening, holding patterns | PIR-01 is scoped to maritime disruption cues; adds an air layer and new scoring decisions | ODbL 1.0 for daily archives; keyless API limits (about 500 requests/day) | ADS-B Exchange is an alternative with a paid API. |
-| CelesTrak | Public TLEs and AOI pass prediction | Planned collection-planning job, not a trigger feed | Public catalog; check per-series notes. Public and commercial satellites only. | Offline pass predictor writes candidate passes to "Next collection". |
+| CelesTrak | Public TLEs and AOI pass prediction | Planned collection-planning job, not a trigger feed; also a Part 2 Space register row | Public catalog; check per-series notes. Public and commercial satellites only. | Offline pass predictor writes candidate passes to "Next collection"; Part 2 plans GP/TLE epoch diffing. |
 | Copernicus Data Space | Sentinel-2 optical (10-20 m) and Sentinel-1 SAR (5-20 m, 6-day two-satellite / 12-day one-satellite repeat) | Manual or queued imagery check after a cue | Copernicus open data, free account | Replaces Sentinel Hub EO Browser, retired 2026-03-20. |
 | ASF Vertex | Processed SAR / InSAR scenes | Needs free Earthdata Login; not a live trigger | NASA / ASF terms, Earthdata Login | Analyst follow-up link after a cue. |
-| Off-Nadir Delta | No-login viewer for recent Sentinel-1 and NASA/ISRO NISAR L-band passes | No API integration in v0.1 | Check site terms | Analyst follow-up link after a cue. |
+| Off-Nadir Delta | No-login viewer for recent Sentinel-1 and NASA/ISRO NISAR L-band passes | No API integration in v0.2 | Check site terms | Analyst follow-up link after a cue. |
 | ACLED | Human-verified conflict events for baseline and validation | Slower cadence, account required, non-commercial license | **Free tier is limited to non-commercial research only** | Do not put ACLED data into a commercial product or a live trigger without a suitable license. |
 | UCDP | Human-verified conflict events for baseline and validation | Slower cadence, token required | UCDP terms; cite the dataset | Use for historical baseline and retrospective validation. |
 
 ### Sources named in the spec that LATTICE does not use
 
-- **aisstream.io:** excluded. The spec says it shuts down permanently on 2026-12-31 and no new keys are issued. LATTICE has no AIS connector in v0.1. If maritime tracks are added, use AISHub (give-to-get exchange with a local AIS receiver) or Open Waters AIS, and treat vessel presence as order-of-battle context, not proof of hostile intent.
+The Part 2 register in [multi-int.md](multi-int.md) lists the maritime, space, ground, SIGINT/cyber, MASINT, and FININT sources that are mapped but not polled. Key points:
+
+- **aisstream.io:** excluded. The spec says it shuts down permanently on 2026-12-31 UTC and no new keys are issued. LATTICE has no AIS socket in v0.2. If maritime tracks are added, use Open Waters AIS, AISHub (give-to-get exchange with a local AIS receiver), Digitraffic, or Kystverket, and treat vessel presence as order-of-battle context, not proof of hostile intent.
+- **RIPE Atlas v1:** not used. The Part 2 register points future read-only probes to the current API and explicitly avoids v1.
+- **KiwiSDR:** listed as manual / permitted use only. LATTICE does not scrape or automate KiwiSDR.
 - **Sentinel Hub EO Browser:** retired 2026-03-20 per the spec. Use Copernicus Data Space instead.
-- **gpsjam.org:** the H3/NIC aggregation methodology is not implemented. There is no ADS-B data in this repo.
+- **gpsjam.org:** the H3/NIC aggregation methodology is not implemented. There is no ADS-B or GNSS-jamming connector in this repo. The SWPC Kp filter is wired so future GNSS/RIPE cues can be suppressed during storms.
 - **Classified sensors, raw intercepts, classified weapons tables:** out of scope by design.
 
 ## Licensing rules in the live loop
@@ -49,6 +57,8 @@ Status values:
 - **NASA FIRMS:** NASA open data. Link to the FIRMS map in evidence rows; follow NASA attribution guidance.
 - **USGS:** public domain as a U.S. government work. Link to the USGS event page.
 - **IODA:** open research data from Georgia Tech. Link to the IODA dashboard.
+- **NOAA SWPC:** NOAA open data. Link to the SWPC planetary K index page; do not present Kp as proof of jamming.
+- **Part 2 register:** non-commercial and citation rules apply to GFW (non-commercial, cite), Vantor (CC BY-NC 4.0), and ICIJ (ODbL / CC BY-SA, cite ICIJ). Umbra and Wyvern are CC BY 4.0; GLEIF and Safecast are CC0; OFAC and US government records are public domain; WorldCover is CC BY 4.0. These sources are not polled in v0.2.
 - **Map tiles:** Esri World Imagery. The Leaflet control shows Esri attribution. Review Esri's terms before public or high-volume use; a self-hosted or offline map is not included.
 - **Vendored frontend code:** Leaflet 1.9.4 (BSD-2-Clause); Manrope, IBM Plex Mono, and Instrument Serif (SIL OFL 1.1).
 
@@ -58,4 +68,5 @@ Status values:
 - A skipped, errored, or not-yet-run connector appears in `data_gaps` in the overview, brief, and UI notice. Empty is recorded as `empty` and described as unknown coverage, not as a negative finding.
 - If GDELT or IODA items cannot attach to a point cluster, they remain visible as unconfirmed AOI-scoped signal groups. They are never plotted at invented coordinates.
 - No interpolation, synthetic fill, or borrowed coordinates are used to cover a missing feed.
+- A missing, stale, or failed SWPC reading leaves the Kp filter inactive (`unknown` or `stale`) and is shown as a gap. It is not replaced with a synthetic value in live mode.
 - Live feeds can be delayed, rate-limited, revised, or wrong. Treat every event as a lead for verification.

@@ -11,6 +11,7 @@ from .db import (
     delete_dataset,
     get_event_rows,
     get_meta,
+    has_tradecraft,
     init_db,
     insert_alerts,
     list_events,
@@ -20,6 +21,7 @@ from .db import (
 from .models import NormalizedEvent
 from .normalize import from_iso, to_iso, utcnow
 from .scoring import build_alerts_from_events
+from .tradecraft_seed import seed_demo_tradecraft
 
 
 def build_demo_events(now: datetime) -> list[NormalizedEvent]:
@@ -153,7 +155,7 @@ def seed_demo_if_needed(force: bool = False) -> bool:
     now = utcnow()
     seeded_at = get_meta("demo_seeded_at")
     existing = list_events("demo", since_hours=48, now=now)
-    if not force and seeded_at and existing:
+    if not force and seeded_at and existing and has_tradecraft("demo"):
         age = (now - from_iso(seeded_at)).total_seconds()
         if age < DEMO_REFRESH_SECONDS:
             return False
@@ -163,6 +165,7 @@ def seed_demo_if_needed(force: bool = False) -> bool:
     upsert_events("demo", events, now)
     alerts = build_alerts_from_events(get_event_rows("demo"), now)
     insert_alerts("demo", alerts)
+    seed_demo_tradecraft(now)
 
     counts: dict[str, int] = {}
     for event in events:

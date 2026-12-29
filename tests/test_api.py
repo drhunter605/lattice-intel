@@ -133,6 +133,21 @@ def test_live_ingest_normalizes_scores_and_records_data_gaps(client, monkeypatch
     def fake_ioda(_client, _now):
         return ConnectorResult(status="skipped", message="IODA unavailable in test.")
 
+    def fake_swpc(_client, _now):
+        return ConnectorResult(
+            status="ok",
+            fetched=2,
+            message="Kp 6.00 at test time (storm; threshold 5).",
+            data={
+                "kind": "kp",
+                "kp": 6.0,
+                "observed_at": now.isoformat().replace("+00:00", "Z"),
+                "station": "planetary",
+                "threshold": 5.0,
+                "storm": True,
+            },
+        )
+
     monkeypatch.setattr(
         "backend.ingest.CONNECTORS",
         [
@@ -140,6 +155,7 @@ def test_live_ingest_normalizes_scores_and_records_data_gaps(client, monkeypatch
             ("usgs_quake", fake_usgs),
             ("gdelt_doc", fake_gdelt),
             ("ioda", fake_ioda),
+            ("swpc_kp", fake_swpc),
         ],
     )
     response = client.post("/api/ingest")
@@ -152,6 +168,7 @@ def test_live_ingest_normalizes_scores_and_records_data_gaps(client, monkeypatch
         "usgs_quake": "empty",
         "gdelt_doc": "ok",
         "ioda": "skipped",
+        "swpc_kp": "ok",
     }
     assert payload["summary"]["events_24h"] == 2
     assert payload["summary"]["multi_source_alerts"] == 1
@@ -171,3 +188,67 @@ def test_live_ingest_normalizes_scores_and_records_data_gaps(client, monkeypatch
     events = client.get("/api/events?mode=live").json()
     assert events["count"] == 2
     assert events["mode"] == "live"
+
+    # The storm Kp reading is stored and activates the space-weather suppression filter.
+    live_tradecraft = client.get("/api/tradecraft?mode=live").json()
+    assert live_tradecraft["space_weather"]["status"] == "storm"
+    assert live_tradecraft["space_weather"]["kp"] == 6.0
+    assert live_tradecraft["space_weather"]["synthetic"] is False
+    space_trigger = next(t for t in live_tradecraft["triggers"] if t["id"] == "space-ew-filter")
+    assert space_trigger["filter_active"] is True
+    assert space_trigger["suppressed_cues"] == ["gnss_jamming", "outage"]
+    # No keyed maritime/finance tradecraft feeds exist: live case must stay absent.
+    assert live_tradecraft["case"] is None
+    assert any("No live tradecraft records" in gap for gap in live_tradecraft["gaps"])
+
+
+def test_demo_tradecraft_endpoint(client):
+    response = client.get("/api/tradecraft?mode=demo")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["synthetic"] is True
+    assert data["case"]["case_id"] == "case-demo-shadowfleet"
+    assert data["gate"]["passes"] is True
+    assert len(data["claims"]) == 6
+    assert data["space_weather"]["status"] == "quiet"
+    shadow = next(t for t in data["triggers"] if t["id"] == "shadow-fleet")
+    assert shadow["triggered"] is True
+    assert all("snapshot_hash" in claim and "admiralty_source" in claim for claim in data["claims"])
+    assert client.get("/api/tradecraft?mode=bad").status_code == 422
+
+
+def test_snapshot_api_capture_metadata_and_validation(client):
+    payload = {
+        "url": "https://example.test/evidence",
+        "text": "Captured evidence text for the API test.",
+        "official_status": "Synthetic test — not official",
+        "forgeability": "Low for test",
+    }
+    created = client.post("/api/snapshots?mode=live", json=payload)
+    assert created.status_code == 201
+    snapshot = created.json()
+    snapshot_hash = snapshot["snapshot_hash"]
+    assert len(snapshot_hash) == 64
+    assert snapshot["hash_verified"] is True
+    assert snapshot["official_status"] == "Synthetic test — not official"
+
+    meta = client.get(f"/api/snapshots/{snapshot_hash}?mode=live")
+    assert meta.status_code == 200
+    assert meta.json()["snapshot_hash"] == snapshot_hash
+    raw = client.get(f"/api/snapshots/{snapshot_hash}/content?mode=live")
+    assert raw.status_code == 200
+    assert raw.text == payload["text"]
+    assert raw.headers["content-type"].startswith("text/plain")
+
+    # Snapshots are dataset-scoped; the demo dataset must not see the live capture.
+    assert client.get(f"/api/snapshots/{snapshot_hash}?mode=demo").status_code == 404
+    assert client.get(f"/api/snapshots/{'0' * 64}?mode=live").status_code == 404
+
+    assert client.post("/api/snapshots?mode=live", json={"url": "file:///etc/passwd", "text": "x"}).status_code == 400
+    assert client.post("/api/snapshots?mode=live", json={"url": "http://127.0.0.1:9/private"}).status_code == 400
+    assert client.post("/api/snapshots?mode=wrong", json=payload).status_code == 422
+
+    # The live tradecraft payload must not expose raw snapshot bytes.
+    live = client.get("/api/tradecraft?mode=live").json()
+    assert any(item["snapshot_hash"] == snapshot_hash for item in live["snapshots"])
+    assert all("content" not in item for item in live["snapshots"])

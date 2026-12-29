@@ -8,6 +8,7 @@
 4. Show a corroborated cue only when independent source types converge inside one rule.
 5. Never present a single-feed signal, a thermal hit, or a synthetic item as more than it is.
 6. Document missing coverage instead of filling it with guesses.
+7. Keep Part 2 tradecraft evidence separate from Part 1 event scoring, and gate claims by independent groups rather than item count.
 
 ## System flow
 
@@ -18,6 +19,7 @@ flowchart LR
         U[USGS ComCat<br/>earthquakes]
         G[GDELT DOC 2.0<br/>wire articles]
         I[Georgia Tech IODA<br/>outage events]
+        W[NOAA SWPC<br/>planetary K index]
     end
     subgraph Collection process
         S[Scheduler<br/>backend.scheduler]
@@ -27,8 +29,9 @@ flowchart LR
     U --> C
     G --> C
     I --> C
+    W --> C
     S -->|POST /api/ingest or direct call| C
-    C -->|NormalizedEvent| DB[(SQLite<br/>events, alerts, ingest_runs)]
+    C -->|NormalizedEvent + Kp state| DB[(SQLite<br/>events, alerts, ingest_runs,<br/>entities, links, claims, snapshots)]
     DB --> SC[Scoring<br/>clusters + tiers + rationale]
     SC --> DB
     DB --> API[FastAPI JSON]
@@ -43,15 +46,18 @@ flowchart LR
 |---|---|---|
 | Config and PIR | `backend/config.py` | AOI, scoring constants, source register, environment variables. |
 | Event schema | `backend/models.py` | Pydantic `NormalizedEvent`, the only shape passed from connectors to storage. |
-| Connectors | `backend/connectors/*.py` | One function per source: HTTP request, parsing, normalization, clustering for FIRMS. Return `ConnectorResult`. |
+| Connectors | `backend/connectors/*.py` | One function per source: HTTP request, parsing, normalization, clustering for FIRMS. Return `ConnectorResult`. SWPC returns a Kp state value in `data`, not events. |
 | Storage | `backend/db.py` | SQLite tables and queries. Events are keyed by a hash of `dataset`, `source`, and `external_id`, so reruns update instead of duplicating. |
 | Scoring | `backend/scoring.py` | Build point clusters, attach AOI-scoped feeds, compute tiers, scores, titles, and rationale. |
 | Ingest job | `backend/ingest.py` | Run connectors in order, record a run per source, prune old live rows, rebuild live alerts, assemble the overview. |
-| Demo seed | `backend/seed.py` | Synthetic events for one multi-source alert and two unconfirmed signals, refreshed when older than six hours. |
+| Demo seed | `backend/seed.py` | Synthetic events for one multi-source alert and two unconfirmed signals, refreshed when older than six hours. Also seeds the Part 2 demo case. |
+| Tradecraft seed | `backend/tradecraft_seed.py` | Synthetic shadow-fleet case: 5 entities, 4 links, 6 claims from 5 independent groups, 6 text snapshots, one ACH case, synthetic Kp 2.0. |
+| Tradecraft logic | `backend/tradecraft.py` | Admiralty labels, `compute_gate`, `compute_ach`, Kp summary, four trigger evaluators, and the `/api/tradecraft` payload. |
+| Snapshots | `backend/snapshots.py` | Capture supplied text or a public URL, hash bytes with SHA-256, store the BLOB, block non-public hosts and unsafe redirects, cap at 5 MB. |
 | Brief | `backend/brief.py` | Turn an overview into typed sections plus a Markdown rendition. |
 | Scheduler | `backend/scheduler.py` | Separate process. `--once` or an interval loop. |
 | API | `backend/main.py` | Read endpoints, synchronous ingest endpoint, and static frontend hosting. |
-| Frontend | `frontend/` | Leaflet map, layer controls, alert cards, evidence view, brief, method view. |
+| Frontend | `frontend/` | Leaflet map, layer controls, alert cards, evidence view, brief, Tradecraft view, method view. |
 
 ## PIR-01
 
@@ -70,7 +76,7 @@ Every connector emits a `NormalizedEvent`:
 
 | Field | Type | Notes |
 |---|---|---|
-| `source` | string | Connector ID: `firms_viirs`, `usgs_quake`, `gdelt_doc`, `ioda`. |
+| `source` | string | Connector ID: `firms_viirs`, `usgs_quake`, `gdelt_doc`, `ioda`. `swpc_kp` runs in the same loop but writes Kp state, not events. |
 | `external_id` | string | Stable per source so re-polling overwrites instead of duplicating. |
 | `category` | enum | `thermal`, `seismic`, `news`, `outage`, `maritime`, `air`, `other`. |
 | `title`, `summary` | string | Analyst-facing text. Titles are cleaned and capped at 300 characters. |
@@ -113,8 +119,9 @@ Abbreviated example:
 - **USGS:** Query ComCat GeoJSON for M2.5+ inside the AOI bbox in the last 24 hours, up to 50 events. No key.
 - **GDELT:** Query DOC 2.0 article list for 24 hours, up to 40 records. Retry once after six seconds on HTTP 429. Keep only `http(s)` URLs with a title and a valid `seendate`. Deduplicate by URL. All items are AOI-scoped.
 - **IODA:** Query v2 `/outages/events` for `IRN`, `ARE`, and `OMN` over 24 hours. Keep only country-level events (drop `geoasn` children). All items are AOI-scoped.
+- **SWPC:** Query the keyless `planetary_k_index_1m.json` feed. Pick the newest row that is not more than five minutes in the future, preferring `estimated_kp` and falling back to `kp_index`. Store it in `environment_state` (`kind = 'kp'`) for the live dataset. The connector returns `ok` with 0 events, `empty` if no usable row exists, or `error` on HTTP failure. Kp is a filter input, not a cue.
 
-Each connector records `status` as `ok`, `empty`, `skipped`, or `error`. A thrown exception becomes an `error` run for that source and does not stop the remaining connectors.
+Each connector records `status` as `ok`, `empty`, `skipped`, or `error`. A thrown exception becomes an `error` run for that source and does not stop the remaining connectors. For SWPC, `ok` means Kp state was stored, even though `stored` is 0 events; the UI notice therefore says "usable data", not "events".
 
 ## Clustering and tiering
 
@@ -170,8 +177,29 @@ The hash is an eight-character SHA-1 prefix of the sorted member event IDs. It i
 | `alerts` | Scored alerts with JSON fields for categories, sources, event IDs, rationale, and score breakdown. Rebuilt on every live run. |
 | `ingest_runs` | One row per source per run: status, fetched, stored, duration, message. |
 | `meta` | Small key/value state, used for the demo seed timestamp. |
+| `entities` | Part 2 FollowTheMoney-style entities per dataset: type, name, identifier JSON, source list, observed time, optional coordinates, summary, URL. |
+| `links` | Directed relations (`OWNS`, `OPERATES`, `TRANSFERRED_TO`, `SANCTIONED_BY`, `CONJUNCTION_WITH`, `RESOLVES_TO`) with optional validity window and URL. |
+| `claims` | Statement, Admiralty source and credibility, independent group ID, snapshot hash, ACH score JSON, tags, observed time, source label, URL. |
+| `snapshots` | SHA-256 key, URL, capture time, HTTP status, content type, bytes, title, official status, forgeability, and raw content BLOB. |
+| `ach_cases` | Case title, question, hypothesis JSON, and creation time. |
+| `environment_state` | Typed environmental state per dataset; `kp` holds the current Kp value, time, source, and message. |
 
-SQLite runs in WAL mode. Live events older than seven days are pruned during each live run.
+SQLite runs in WAL mode. Live events older than seven days are pruned during each live run. Part 2 tables are never pruned automatically. The demo re-seed check also verifies that tradecraft rows exist, so a Part 1 database upgrades on startup.
+
+## Part 2 tradecraft layer
+
+The Tradecraft payload joins stored tradecraft rows with the Part 1 overview. It does not change Part 1 event IDs, tiers, or scores.
+
+1. `compute_gate(claims)` counts distinct `independent_group_id` values, requires at least 2, and reports duplicate claims.
+2. `compute_ach(hypotheses, claims)` classifies each claim as consistent, inconsistent, or N/A for each hypothesis. Ranking is fewest inconsistent, then most consistent, then original order.
+3. `space_weather_summary(state, now)` labels Kp as `quiet` (< 5), `storm` (>= 5), `stale` (> 3600 s old), or `unknown`. Only a fresh storm sets `suppress_outage_cues = true`.
+4. `evaluate_shadow_fleet` requires two independent behavior groups, cable/transfer context, an `OWNS` or `OPERATES` owner link, a sanctions link or claim tag, and a passing gate. Other outcomes are `partial`, `unconfirmed`, or `no-data`.
+5. `evaluate_space_trigger`, `evaluate_ground_trigger`, and `evaluate_masint_trigger` report filter state, queued state, or missing reference inputs. Ground route scoring and the MASINT queue are not implemented beyond these guards.
+6. `build_tradecraft_payload` adds Admiralty labels and snapshot verification to claims, computes snapshot freshness, and returns the 23-row multi-INT register with honest gaps.
+
+Snapshot capture is a separate service (`backend/snapshots.py`). Every redirect hop is resolved and checked against private, loopback, link-local, multicast, reserved, and unspecified ranges. The SHA-256 is stored as the snapshot key and re-checked on read. Raw bytes never appear in `/api/tradecraft` or snapshot metadata responses.
+
+See [multi-int.md](multi-int.md) for the full schema, source register, and trigger rules.
 
 ## API and decoupling
 
@@ -185,8 +213,12 @@ SQLite runs in WAL mode. Live events older than seven days are pruned during eac
 | `GET` | `/api/brief.md?mode=...` | Markdown attachment for download. |
 | `GET` | `/api/meta` | PIR, scoring constants, source catalog, and caveats. |
 | `GET` | `/api/pir` | PIR definition. |
+| `GET` | `/api/tradecraft?mode=demo\|live` | Part 2 entity graph, claims, snapshot metadata, ACH, gate, Kp summary, triggers, register, and gaps. |
+| `POST` | `/api/snapshots?mode=live` | Capture a snapshot from `url` and/or supplied `text`; returns 201 with metadata and `hash_verified`. |
+| `GET` | `/api/snapshots/{snapshot_hash}?mode=...` | Snapshot metadata and verification state. |
+| `GET` | `/api/snapshots/{snapshot_hash}/content?mode=...` | Raw stored snapshot bytes. |
 
-The UI never calls FIRMS, USGS, GDELT, or IODA. It only calls the API above.
+The UI never calls FIRMS, USGS, GDELT, IODA, or SWPC. It only calls the API above.
 
 ## Frontend
 
@@ -198,6 +230,7 @@ The UI never calls FIRMS, USGS, GDELT, or IODA. It only calls the API above.
 - Static reference layers (AOI polygon, place names) use distinct styling and a "static reference" label.
 - Mode is stored in `localStorage`. The notice strip always states which dataset is active: amber for synthetic demo, cyan for live public feeds.
 - Brief view includes print CSS with 12 mm page margins, so the browser print dialog can export a clean PDF. Method view lists the source register, scoring weights, and caveats.
+- **Tradecraft view:** in Demo mode it shows the synthetic shadow-fleet case with an SVG entity graph, clickable entity filter, claim × hypothesis ACH matrix, gate status, four triggers, Kp card, selected-claim snapshot panel with SHA-256 verification, data gaps, and a collapsible 23-row source register. In Live mode it shows the live Kp card, triggers built from live Part 1 events, any captured snapshots, the register, and an explicit empty claim-graph state with a button to open the demo exercise.
 
 ## Brief
 
@@ -210,13 +243,16 @@ The UI never calls FIRMS, USGS, GDELT, or IODA. It only calls the API above.
 5. `health`: latest ingest run per source and data gaps.
 6. `next`: collection checks derived from the alert categories or the largest gaps.
 
-Both the HTML sections and the Markdown rendition use the same sections. The demo brief is about 750 words.
+Both the HTML sections and the Markdown rendition use the same sections. The demo brief is about 770 words.
 
 ## Failure behavior and limits
 
 - **Missing FIRMS key:** FIRMS is `skipped`; live overview and brief show the gap. No synthetic thermal data is substituted.
 - **GDELT 429:** one automatic retry after six seconds. A second 429 becomes an `error` run with a clear message.
 - **Empty feed:** recorded as `empty`. It is not treated as evidence that nothing happened.
+- **SWPC unavailable or stale:** Kp becomes `unknown` or `stale`; the geomagnetic filter is inactive and the gap is shown. The filter never fails open as a jamming confirmation.
+- **Snapshot fetch failure:** bad schemes, blocked hosts, redirect loops, and oversized content raise `ValueError`, returned as HTTP 400. Failed captures store nothing.
+- **Part 2 keyed feeds:** not wired. The register marks them `reference` and live tradecraft shows an explicit empty state instead of synthetic stand-ins.
 - **Ingest concurrency:** none. Do not run the scheduler and click **Collect live** at the same moment on a busy deployment. SQLite WAL handles readers, but two ingest jobs could prune and rebuild at the same time.
 - **No auth:** the API has no authentication or rate limiting. It is a local or private-network prototype.
 - **One PIR, one AOI:** see the comments in `backend/config.py` before retargeting.
@@ -226,4 +262,6 @@ Both the HTML sections and the Markdown rendition use the same sections. The dem
 - Add a connector in `backend/connectors/`, return `NormalizedEvent` objects, and register it in `CONNECTORS` in `backend/ingest.py`.
 - Add a category weight and label in `backend/config.py`. If it has no point geometry, add it to `CONTEXT_CATEGORIES` in `backend/scoring.py` and give it a group title in `_make_context_alert`.
 - Add a notification sink after `_rebuild_alerts` in `run_live_ingest` (for example, a Mattermost webhook for `multi-source` alerts only).
-- Export `events` and `alerts` to Neo4j or GeoJSON if you need persistent graph queries or an external COP.
+- Export `events` and `alerts` to Neo4j or GeoJSON if you need persistent graph queries or an external COP. `entities`, `links`, and `claims` are already close to a property-graph import shape.
+- Add authenticated write endpoints for live entities, links, claims, and ACH cases after adding the keyed feeds; today only the demo seed populates those tables.
+- Add a connector for the SWPC 45-day forecast or a GNSS/RIPE cue source that consumes the Kp filter state.

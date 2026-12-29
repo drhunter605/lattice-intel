@@ -16,6 +16,12 @@
     briefMode: null,
     briefLoading: false,
     briefError: null,
+    tradecraft: null,
+    tradecraftMode: null,
+    tradecraftLoading: false,
+    tradecraftError: null,
+    tcEntityId: null,
+    tcClaimId: null,
     layers: { alerts: true, thermal: true, seismic: true, news: true, outage: true, aoi: true, places: true },
     layerPanelOpen: false,
     toastTimer: null,
@@ -396,12 +402,12 @@
         right = 'Public proxy feeds only';
       } else if (!okRuns.length) {
         cls = 'is-warn'; label = 'LIVE / NO DATA';
-        message = 'The latest live run returned no usable events. Read the data gaps.';
+        message = 'The latest live run returned no usable data. Read the data gaps.';
         right = `${fmtDayTime(latestRun.finished_at)}`;
       } else {
         cls = 'is-live'; label = 'LIVE PUBLIC FEEDS';
         message = `Latest collection ${fmtDayTime(latestRun.finished_at)}. Raw feeds are stored; alerts rebuild only from the latest lookback.`;
-        right = `${okRuns.length} of ${runs.length} wired feeds returned events`;
+        right = `${okRuns.length} of ${runs.length} wired feeds returned usable data`;
       }
     }
     strip.className = `notice-strip ${cls}`;
@@ -707,6 +713,373 @@
       </div>`;
   }
 
+  // ---------- tradecraft (Part 2) ----------
+  const TC_TYPE_COLORS = {
+    Person: '#62d4f2', Company: '#f3c969', Vessel: '#6fe3b6', Facility: '#ff8f6b',
+    Domain: '#b59cff', Satellite: '#8fd1ff', Wallet: '#d6f36a',
+  };
+  const TC_STATUS = {
+    triggered: ['alert', 'TRIGGERED'],
+    partial: ['warn', 'NOT MET'],
+    unconfirmed: ['warn', 'UNCONFIRMED'],
+    queued_inputs_missing: ['warn', 'CUE QUEUED'],
+    reference_only_inputs_missing: ['muted', 'MISSING INPUTS'],
+    quiet: ['ok', 'QUIET'],
+    storm: ['alert', 'STORM · SUPPRESS'],
+    stale: ['warn', 'STALE'],
+    unknown: ['muted', 'UNKNOWN'],
+    'no-data': ['muted', 'NO DATA'],
+    clear: ['muted', 'CLEAR'],
+  };
+
+  function tcTypeColor(type) { return TC_TYPE_COLORS[type] || '#a7b4b0'; }
+  function tcStatusMeta(status) {
+    return TC_STATUS[status] || ['muted', String(status || 'unknown').replace(/_/g, ' ').toUpperCase()];
+  }
+  function tcTruncate(value, max) {
+    const text = String(value ?? '');
+    return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+  }
+  function tcShortName(name) {
+    const cleaned = String(name || '')
+      .replace(/\s*\(synthetic\)/i, '')
+      .replace(/^Synthetic\s+/i, '')
+      .replace(/\s*\(not OFAC\)/i, '')
+      .replace(/\s+Ltd\.?/i, '')
+      .replace(/\s+Holdings\b/i, '')
+      .replace(/\.example$/i, '');
+    return tcTruncate(cleaned, 17);
+  }
+  function tcClaimCode(id) {
+    const match = /^clm-demo-(\d+)$/.exec(String(id || ''));
+    return match ? `E${Number(match[1])}` : String(id || '').slice(-6).toUpperCase();
+  }
+
+  function tcGraphSvg(tc, selectedEntity) {
+    const entities = tc.entities || [];
+    if (!entities.length) return '';
+    const links = tc.links || [];
+    const slots = {
+      Person: [62, 70], Company: [208, 70], Domain: [366, 70],
+      Vessel: [120, 174], Facility: [330, 174], Satellite: [366, 174], Wallet: [62, 174],
+    };
+    const used = new Set();
+    const pos = {};
+    let extra = 0;
+    entities.forEach((entity) => {
+      const slot = slots[entity.entity_type];
+      if (slot && !used.has(entity.entity_type)) {
+        pos[entity.entity_id] = slot;
+        used.add(entity.entity_type);
+      } else {
+        pos[entity.entity_id] = [62 + (extra % 3) * 150, 252 + Math.floor(extra / 3) * 62];
+        extra += 1;
+      }
+    });
+    const height = extra ? 252 + Math.ceil(extra / 3) * 62 : 232;
+    const connected = new Set();
+    if (selectedEntity) {
+      connected.add(selectedEntity);
+      links.forEach((link) => {
+        if (link.src_id === selectedEntity) connected.add(link.dst_id);
+        if (link.dst_id === selectedEntity) connected.add(link.src_id);
+      });
+    }
+    const edges = links.map((link) => {
+      const a = pos[link.src_id], b = pos[link.dst_id];
+      if (!a || !b) return '';
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len;
+      const x1 = a[0] + ux * 46, y1 = a[1] + uy * 27, x2 = b[0] - ux * 48, y2 = b[1] - uy * 28;
+      const dim = selectedEntity && !(link.src_id === selectedEntity || link.dst_id === selectedEntity);
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      return `<g class="tc-edge${dim ? ' is-dim' : ''}"><line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" marker-end="url(#tc-arrow)"/><text x="${mx.toFixed(1)}" y="${(my - 4).toFixed(1)}" text-anchor="middle" class="tc-edge-label">${esc(String(link.relation).replace(/_/g, ' '))}</text></g>`;
+    }).join('');
+    const nodes = entities.map((entity) => {
+      const p = pos[entity.entity_id];
+      const color = tcTypeColor(entity.entity_type);
+      const selected = selectedEntity === entity.entity_id;
+      const dim = selectedEntity && !connected.has(entity.entity_id);
+      return `<g class="tc-node${selected ? ' is-selected' : ''}${dim ? ' is-dim' : ''}" data-tc-entity="${esc(entity.entity_id)}" transform="translate(${p[0]},${p[1]})" tabindex="0" role="button" aria-label="${esc(entity.entity_type)} ${esc(entity.name)}">
+        <rect x="-54" y="-22" width="108" height="44" rx="9" stroke="${color}" stroke-opacity=".55"/>
+        <circle cx="-41" cy="-10" r="3" fill="${color}"/>
+        <text x="-34" y="-7" class="tc-node-type" fill="${color}">${esc(String(entity.entity_type).toUpperCase())}</text>
+        <text x="0" y="12" text-anchor="middle" class="tc-node-name">${esc(tcShortName(entity.name))}</text>
+      </g>`;
+    }).join('');
+    return `<svg class="tc-graph" viewBox="0 0 440 ${height}" role="img" aria-label="Entity link graph">
+      <defs><marker id="tc-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z" fill="#71847d"/></marker></defs>
+      ${edges}${nodes}
+    </svg>`;
+  }
+
+  function tcGateHtml(gate) {
+    const pass = Boolean(gate && gate.passes);
+    const groups = gate?.independent_groups ?? 0;
+    const total = gate?.claims ?? 0;
+    const duplicates = gate?.duplicate_claims ?? 0;
+    return `<div class="tc-gate ${pass ? 'is-pass' : 'is-hold'}">
+      <span class="tc-gate-badge">${pass ? 'GATE PASSED' : 'GATE HELD'}</span>
+      <div class="tc-gate-text"><strong>${esc(groups)} independent group${groups === 1 ? '' : 's'}</strong><span>${esc(total)} claims${duplicates ? ` · ${esc(duplicates)} duplicate item deduped` : ''} · requires ${esc(gate?.required ?? 2)}+ groups</span></div>
+    </div>`;
+  }
+
+  function tcEntityCardHtml(tc, selected) {
+    const rows = (tc.entities || []).map((entity) => {
+      const ids = Object.entries(entity.identifiers || {}).map(([key, value]) => `${key} ${value}`).join(' · ');
+      const count = (tc.claims || []).filter((claim) => claim.entity_id === entity.entity_id).length;
+      return `<button type="button" class="tc-entity-row${selected === entity.entity_id ? ' is-selected' : ''}" data-tc-entity="${esc(entity.entity_id)}" title="${esc((entity.source_list || []).join(' · '))}">
+        <span class="tc-type-dot" style="background:${tcTypeColor(entity.entity_type)}"></span>
+        <span class="tc-entity-info"><strong>${esc(entity.name)}</strong><span>${esc(entity.entity_type)}${ids ? ` · ${esc(ids)}` : ''}</span></span>
+        <span class="tc-claim-count">${count}</span>
+      </button>`;
+    }).join('');
+    const selectedEntity = (tc.entities || []).find((entity) => entity.entity_id === selected);
+    return `
+      <div class="tc-card-head"><div><span class="eyebrow">ENTITY NETWORK / FOLLOW THE MONEY</span><h2>Who is connected?</h2></div>${selectedEntity ? '<button type="button" class="tc-reset" data-tc-reset>Show all</button>' : ''}</div>
+      <div class="tc-graph-wrap">${tcGraphSvg(tc, selectedEntity ? selected : null)}</div>
+      <div class="tc-graph-caption">${selectedEntity ? `Filtered to <strong>${esc(selectedEntity.name)}</strong>. Click the node again to clear.` : 'Click a node to filter claims and the snapshot. Edges use the Part 2 relation vocabulary.'}</div>
+      <div class="tc-entity-list">${rows}</div>
+      <div class="tc-key">
+        <div><b>Admiralty</b><span>A–F source reliability · 1–6 information credibility.</span></div>
+        <div><b>Gate</b><span>2+ independent groups. A syndicated copy keeps the original group id and counts once.</span></div>
+        <div><b>ACH</b><span>Fewest inconsistent claims ranks first. ACH supports judgement; it does not prove a hypothesis.</span></div>
+      </div>`;
+  }
+
+  function tcAchHtml(tc, claims) {
+    const caseDoc = tc.case;
+    if (!caseDoc) return '<p class="tc-note">No ACH case is loaded.</p>';
+    const resultsById = Object.fromEntries((caseDoc.ach?.results || []).map((result) => [result.id, result]));
+    const hypotheses = (caseDoc.hypotheses || []).slice().sort((a, b) => (resultsById[a.id]?.rank ?? 99) - (resultsById[b.id]?.rank ?? 99));
+    const headerCells = hypotheses.map((hyp) => `<th><span class="tc-hyp-rank">#${esc(resultsById[hyp.id]?.rank ?? '–')}</span><span class="tc-hyp-label">${esc(hyp.label || hyp.id)}</span></th>`).join('');
+    const rows = claims.map((claim) => {
+      const selected = claim.claim_id === state.tcClaimId;
+      const cells = hypotheses.map((hyp) => {
+        const value = (claim.ach_scores && claim.ach_scores[hyp.id]) || 'n/a';
+        const glyph = value === 'consistent' ? '+' : value === 'inconsistent' ? '−' : '·';
+        const title = `${hyp.id}: ${value === 'consistent' ? 'Consistent' : value === 'inconsistent' ? 'Inconsistent' : 'N/A'}`;
+        return `<td class="tc-ach-cell is-${esc(value.replace('/', ''))}" title="${esc(title)}" aria-label="${esc(title)}">${glyph}</td>`;
+      }).join('');
+      return `<tr class="${selected ? 'is-selected' : ''}">
+        <td class="tc-claim-cell"><button type="button" class="tc-claim-btn${selected ? ' is-selected' : ''}" data-tc-claim="${esc(claim.claim_id)}" title="${esc(claim.statement)}">
+          <span class="tc-claim-top"><b>${esc(tcClaimCode(claim.claim_id))}</b><span class="tc-admiralty" title="${esc(claim.source_label || '')} — ${esc(claim.admiralty_source_label || '')}">${esc(claim.admiralty_source)}${esc(claim.admiralty_cred)}</span><span class="tc-group-tag">${esc(claim.independent_group_id)}</span></span>
+          <span class="tc-claim-text">${esc(tcTruncate(claim.statement, 88))}</span>
+        </button></td>
+        ${cells}
+      </tr>`;
+    }).join('');
+    const ranked = (caseDoc.ach?.results || []).slice().sort((a, b) => a.rank - b.rank);
+    const rankCards = ranked.map((result) => `<div class="tc-rank-card${result.rank === 1 ? ' is-lead' : ''}">
+      <div class="tc-rank-top"><span class="tc-rank-no">#${esc(result.rank)}</span><strong>${esc(result.label)}</strong><span class="tc-rank-counts">${esc(result.consistent_count)}C · ${esc(result.inconsistent_count)}I · ${esc(result.na_count)}N/A</span></div>
+      <p>${esc(result.text)}</p>
+    </div>`).join('');
+    return `
+      <div class="tc-case-head"><h2>${esc(caseDoc.title)}</h2><p>${esc(caseDoc.question)}</p></div>
+      ${tcGateHtml(tc.gate)}
+      <div class="tc-ach-legend"><span><i class="is-consistent">+</i>Consistent</span><span><i class="is-inconsistent">−</i>Inconsistent</span><span><i class="is-na">·</i>N/A</span><span class="tc-ach-count">${claims.length} claim${claims.length === 1 ? '' : 's'}${state.tcEntityId ? ' · filtered' : ''}</span></div>
+      <div class="tc-matrix-wrap">
+        <table class="tc-matrix">
+          <thead><tr><th class="tc-claim-head">Evidence / Admiralty</th>${headerCells}</tr></thead>
+          <tbody>${rows || `<tr><td colspan="${hypotheses.length + 1}" class="tc-matrix-empty">No claims for this entity.</td></tr>`}</tbody>
+        </table>
+      </div>
+      <div class="tc-rank-head"><span class="eyebrow">ACH ranking</span><span class="micro">FEWEST INCONSISTENCIES FIRST; TIES TO MORE CONSISTENT</span></div>
+      <div class="tc-rank-grid">${rankCards}</div>
+      <p class="tc-note">${esc(tc.ach_method || '')}</p>`;
+  }
+
+  function tcTriggersHtml(tc) {
+    return (tc.triggers || []).map((trigger) => {
+      const meta = tcStatusMeta(trigger.status);
+      const reasons = trigger.id === 'shadow-fleet' && (trigger.reasons || []).length
+        ? `<ul class="tc-reasons">${trigger.reasons.map((reason) => `<li>${esc(reason)}</li>`).join('')}</ul>` : '';
+      const missing = (trigger.missing || []).length && trigger.status !== 'triggered'
+        ? `<div class="tc-missing"><b>Missing</b> ${trigger.missing.map((item) => esc(item)).join(' · ')}</div>` : '';
+      return `<article class="tc-trigger${trigger.triggered ? ' is-triggered' : ''}">
+        <div class="tc-trigger-head"><h3>${esc(trigger.name)}</h3><span class="tc-status-pill is-${meta[0]}">${esc(meta[1])}</span></div>
+        <p>${esc(trigger.message)}</p>${reasons}${missing}
+      </article>`;
+    }).join('');
+  }
+
+  function tcKpHtml(sw) {
+    const kp = sw.kp;
+    const pct = kp == null ? 0 : Math.max(0, Math.min(100, (Number(kp) / 9) * 100));
+    const thresholdPct = Math.max(0, Math.min(100, (Number(sw.threshold || 5) / 9) * 100));
+    const statusMeta = sw.status === 'storm' ? ['is-storm', 'STORM · FILTER ACTIVE']
+      : sw.status === 'quiet' ? ['is-quiet', 'QUIET · FILTER INACTIVE']
+      : sw.status === 'stale' ? ['is-stale', 'STALE'] : ['is-unknown', 'UNKNOWN'];
+    return `
+      <div class="tc-card-head"><div><span class="eyebrow">SPACE WEATHER / EW FILTER</span><h2>Kp filter</h2></div><span class="tc-kp-status ${statusMeta[0]}">${statusMeta[1]}</span></div>
+      <div class="tc-kp-readout"><span class="tc-kp-value">${kp == null ? '—' : esc(Number(kp).toFixed(1))}</span><div><span class="tc-kp-unit">Kp index</span><span class="tc-kp-sub">${sw.synthetic ? 'synthetic demo value' : 'live SWPC value'}</span></div><span class="tc-kp-thresh">storm ≥ ${esc(sw.threshold)}</span></div>
+      <div class="tc-kp-bar" aria-hidden="true"><span class="tc-kp-fill" style="width:${pct.toFixed(1)}%"></span><span class="tc-kp-mark" style="left:${thresholdPct.toFixed(1)}%"></span></div>
+      <div class="tc-kp-scale"><span>0</span><span>Kp scale 0–9</span><span>9</span></div>
+      <p class="tc-kp-message">${esc(sw.message)}</p>
+      <div class="tc-kp-note"><b>Rule</b><span>When Kp is ${esc(sw.threshold)} or higher, GNSS and RIPE-style outage cues are suppressed, not flagged as jamming. Quiet Kp never confirms an attack.</span></div>
+      <div class="tc-kp-foot"><span>${sw.observed_at ? `observed ${esc(fmtDayTime(sw.observed_at))} · ${esc(humanizeAge(sw.freshness_seconds))}` : 'no observation stored'}</span><a href="https://www.swpc.noaa.gov/products/planetary-k-index" target="_blank" rel="noopener noreferrer">NOAA SWPC ↗</a></div>`;
+  }
+
+  function tcLiveSnapshotsHtml(tc) {
+    const snaps = tc.snapshots || [];
+    if (!snaps.length) return '';
+    const items = snaps.slice(0, 6).map((snap) => `<article class="tc-live-snap">
+      <div class="tc-snap-meta-head"><span class="tc-verified${snap.hash_verified ? ' is-ok' : ' is-bad'}">${snap.hash_verified ? 'HASH VERIFIED' : 'HASH MISMATCH'}</span><a href="${safeUrl(snap.url)}" target="_blank" rel="noopener noreferrer">${esc(snap.url)} ↗</a></div>
+      <dl class="tc-meta-grid">
+        <div><dt>captured_at</dt><dd>${esc(fmtDayTime(snap.captured_at))} <span>· ${esc(humanizeAge(snap.freshness_seconds))}</span></dd></div>
+        <div><dt>hash (SHA-256)</dt><dd class="tc-hash">${esc(snap.snapshot_hash)}</dd></div>
+        <div><dt>official status</dt><dd>${esc(snap.official_status)}</dd></div>
+        <div><dt>capture</dt><dd>${snap.http_status == null ? 'supplied text' : `HTTP ${esc(snap.http_status)}`} · ${esc(snap.content_type)} · ${esc(snap.bytes)} bytes</dd></div>
+        <div><dt>forgeability</dt><dd>${esc(snap.forgeability)}</dd></div>
+        <div><dt>freshness</dt><dd>${esc(humanizeAge(snap.freshness_seconds))} since capture</dd></div>
+      </dl>
+      <blockquote class="tc-snap-excerpt">${esc(snap.excerpt)}</blockquote>
+    </article>`).join('');
+    return `<article class="tc-card tc-live-snap-card"><div class="tc-card-head"><div><span class="eyebrow">LIVE EVIDENCE SNAPSHOTS</span><h2>Captured snapshots</h2></div><span class="micro">${snaps.length} STORED · HASH VERIFIED</span></div>${items}</article>`;
+  }
+
+  function tcSnapshotHtml(tc, claims) {
+    const claim = claims.find((item) => item.claim_id === state.tcClaimId) || null;
+    if (!claim) {
+      return '<div class="tc-card-head"><div><span class="eyebrow">EVIDENCE SNAPSHOT</span><h2>Snapshot integrity</h2></div></div><p class="tc-note">Select a claim to inspect its snapshot.</p>';
+    }
+    const snap = (tc.snapshots || []).find((item) => item.snapshot_hash === claim.snapshot_hash) || null;
+    const hypotheses = tc.case?.hypotheses || [];
+    const consistency = hypotheses.map((hyp) => {
+      const value = (claim.ach_scores && claim.ach_scores[hyp.id]) || 'n/a';
+      const short = value === 'consistent' ? 'consistent' : value === 'inconsistent' ? 'inconsistent' : 'N/A';
+      return `<span class="tc-cons is-${esc(value.replace('/', ''))}">${esc(hyp.id)} ${esc(short)}</span>`;
+    }).join('');
+    const left = `<div class="tc-snap-claim">
+      <div class="tc-snap-claim-top"><span class="tc-claim-code">${esc(tcClaimCode(claim.claim_id))}</span><span class="tc-admiralty" title="${esc(claim.admiralty_source_label || '')} / ${esc(claim.admiralty_cred_label || '')}">${esc(claim.admiralty_source)}${esc(claim.admiralty_cred)} · ${esc(claim.admiralty_source_label)} / ${esc(claim.admiralty_cred_label)}</span></div>
+      <p class="tc-snap-statement">${esc(claim.statement)}</p>
+      <div class="tc-snap-tags"><span class="tc-group-tag">${esc(claim.independent_group_id)}</span>${(claim.tags || []).map((tag) => `<span class="tc-tag">${esc(tag)}</span>`).join('')}</div>
+      <div class="tc-snap-source">${esc(claim.entity_name)} · ${esc(claim.source_label || 'claim')}</div>
+    </div>`;
+    const head = '<div class="tc-card-head"><div><span class="eyebrow">EVIDENCE SNAPSHOT / SELECTED CLAIM</span><h2>Snapshot integrity</h2></div><span class="micro">CAPTURED_AT · HASH · ASSESSMENTS</span></div>';
+    if (!snap) {
+      return `${head}<div class="tc-snap-grid">${left}<div class="tc-snap-empty">No stored snapshot is linked to this claim.</div></div>`;
+    }
+    const captureText = snap.http_status == null ? 'supplied text' : `HTTP ${esc(snap.http_status)}`;
+    const right = `<div class="tc-snap-meta">
+      <div class="tc-snap-meta-head"><span class="tc-verified${snap.hash_verified ? ' is-ok' : ' is-bad'}">${snap.hash_verified ? 'HASH VERIFIED' : 'HASH MISMATCH'}</span><a href="${safeUrl(snap.url)}" target="_blank" rel="noopener noreferrer">${esc(snap.url)} ↗</a></div>
+      <dl class="tc-meta-grid">
+        <div><dt>captured_at</dt><dd>${esc(fmtDayTime(snap.captured_at))} <span>· ${esc(humanizeAge(snap.freshness_seconds))}</span></dd></div>
+        <div><dt>hash (SHA-256)</dt><dd class="tc-hash">${esc(snap.snapshot_hash)}</dd></div>
+        <div><dt>official status</dt><dd>${esc(snap.official_status)}</dd></div>
+        <div><dt>independence</dt><dd><code>${esc(claim.independent_group_id)}</code> — 1 of ${esc(tc.gate.independent_groups)} independent groups</dd></div>
+        <div><dt>freshness</dt><dd>${esc(humanizeAge(snap.freshness_seconds))} since capture</dd></div>
+        <div><dt>consistency (ACH)</dt><dd class="tc-cons-list">${consistency}</dd></div>
+        <div><dt>forgeability</dt><dd>${esc(snap.forgeability)}</dd></div>
+        <div><dt>capture</dt><dd>${captureText} · ${esc(snap.content_type)} · ${esc(snap.bytes)} bytes</dd></div>
+      </dl>
+      <blockquote class="tc-snap-excerpt">${esc(snap.excerpt)}</blockquote>
+    </div>`;
+    return `${head}<div class="tc-snap-grid">${left}${right}</div>`;
+  }
+
+  function tcSourcesHtml(tc) {
+    const sources = tc.sources || [];
+    const wired = sources.filter((source) => source.status === 'wired').length;
+    const rows = sources.map((source) => `<tr>
+      <td><span class="tc-module">${esc(source.module)}</span></td>
+      <td><strong>${esc(source.name)}</strong><span>${esc(source.access)}</span></td>
+      <td><span class="status-pill ${source.status === 'wired' ? 'ok' : 'reference'}">${esc(source.status)}</span></td>
+      <td class="note-cell">${esc(source.note)}<span class="tc-license">${esc(source.license)}</span></td>
+    </tr>`).join('');
+    return `<details class="tc-sources">
+      <summary><div><span class="eyebrow">MULTI-INT SOURCE REGISTER</span><h2>Wired now, mapped for later</h2></div><span class="tc-source-count">${wired} wired · ${sources.length - wired} reference-only</span></summary>
+      <div class="source-table-wrap"><table class="source-table tc-source-table"><thead><tr><th>Module</th><th>Source &amp; access</th><th>Status</th><th>Handling rule &amp; licence</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="tc-note">Reference-only rows are not polled and create no events. Keyless access is not a licence for every use; check each provider's terms.</p>
+    </details>`;
+  }
+
+  function renderTradecraft() {
+    const host = $('#tradecraft-inner');
+    if (!host) return;
+    const tc = state.tradecraft;
+    const current = tc && tc.mode === state.mode;
+    if (state.tradecraftLoading || (!current && !state.tradecraftError)) {
+      host.innerHTML = '<div class="tc-loading">Loading tradecraft records…</div>';
+      return;
+    }
+    if (!current) {
+      host.innerHTML = `<div class="tc-error-card"><span class="eyebrow">TRADECRAFT UNAVAILABLE</span><h1>Could not load the tradecraft layer.</h1><p>${esc(state.tradecraftError || 'Unknown error')}</p><button type="button" class="tc-btn" data-tc-retry>Retry</button></div>`;
+      return;
+    }
+    let claims = tc.claims || [];
+    if (state.tcEntityId && !(tc.entities || []).some((entity) => entity.entity_id === state.tcEntityId)) state.tcEntityId = null;
+    if (state.tcEntityId) claims = claims.filter((claim) => claim.entity_id === state.tcEntityId);
+    if (!claims.some((claim) => claim.claim_id === state.tcClaimId)) state.tcClaimId = claims.length ? claims[0].claim_id : null;
+    const hasCase = Boolean(tc.case && (tc.entities || []).length && (tc.claims || []).length);
+    const triggeredCount = (tc.triggers || []).filter((trigger) => trigger.triggered).length;
+    const wiredCount = (tc.sources || []).filter((source) => source.status === 'wired').length;
+    const hero = `<header class="tc-hero">
+      <div class="tc-hero-main">
+        <span class="eyebrow accent">MULTI-INT TRADECRAFT / PART 2 · ${tc.synthetic ? 'SYNTHETIC DEMO EXERCISE' : 'LIVE PUBLIC FEEDS'}</span>
+        <h1>Follow the money. <em>Test the story.</em></h1>
+        <p>${tc.synthetic ? 'A synthetic shadow-fleet case exercises the entity graph, Admiralty ratings, ACH matrix, independence gate, snapshot hashes, and SWPC Kp filter. Every record is illustrative — not real intelligence.' : 'No live tradecraft case is stored yet. NOAA SWPC Kp still feeds the space-weather filter. Keyed maritime, finance, and imagery sources remain reference-only in v0.2.'}</p>
+      </div>
+      <div class="tc-hero-stats">
+        <div class="tc-stat"><strong>${esc(tc.gate.independent_groups)}</strong><span>independent groups</span></div>
+        <div class="tc-stat"><strong>${esc(tc.gate.claims)}</strong><span>claims</span></div>
+        <div class="tc-stat"><strong>${triggeredCount}</strong><span>trigger${triggeredCount === 1 ? '' : 's'} met</span></div>
+        <div class="tc-stat"><strong>${wiredCount}</strong><span>Part 2 source wired</span></div>
+      </div>
+    </header>`;
+    let grid = '';
+    if (hasCase) {
+      grid = `<div class="tc-grid">
+        <article class="tc-card tc-entity-card">${tcEntityCardHtml(tc, state.tcEntityId)}</article>
+        <article class="tc-card tc-ach-card">${tcAchHtml(tc, claims)}</article>
+        <article class="tc-card tc-triggers-card"><div class="tc-card-head"><div><span class="eyebrow">FUSION TRIGGERS / PART 1 + PART 2</span><h2>What fires, and what is missing?</h2></div></div><div class="tc-trigger-list">${tcTriggersHtml(tc)}</div></article>
+        <article class="tc-card tc-kp-card">${tcKpHtml(tc.space_weather)}</article>
+        <article class="tc-card tc-snapshot-card">${tcSnapshotHtml(tc, claims)}</article>
+        <article class="tc-card tc-gaps-card"><span class="eyebrow">DATA GAPS &amp; LIMITS</span><h2>What this case is not</h2><ul class="tc-gap-list">${(tc.gaps || []).map((gap) => `<li>${esc(gap)}</li>`).join('')}</ul><div class="tc-rule-lines"><span>Hash verified ≠ true. It shows the captured bytes are unchanged.</span><span>A screening match is not a legal designation until checked against the official list.</span><span>Reference-only inputs create no events and fill no gaps.</span></div></article>
+        <div class="tc-sources-wrap">${tcSourcesHtml(tc)}</div>
+      </div>`;
+    } else {
+      grid = `<div class="tc-grid">
+        <article class="tc-card tc-empty-card"><span class="eyebrow">LIVE TRADECRAFT / NO CLAIM GRAPH</span><h2>${(tc.snapshots || []).length ? 'Snapshots are stored, but no live claim graph exists.' : 'No live tradecraft case is stored.'}</h2><p>The live layer shows only what keyless public feeds return. Run a live collection to store NOAA SWPC Kp and capture snapshots through the API. No synthetic records are mixed in.</p><ul class="tc-gap-list">${(tc.gaps || []).map((gap) => `<li>${esc(gap)}</li>`).join('')}</ul><button type="button" class="tc-btn" data-tc-demo>Open the synthetic Demo exercise</button></article>
+        ${tcLiveSnapshotsHtml(tc)}
+        <article class="tc-card tc-kp-card">${tcKpHtml(tc.space_weather)}</article>
+        <article class="tc-card tc-triggers-card"><div class="tc-card-head"><div><span class="eyebrow">FUSION TRIGGERS / PART 1 + PART 2</span><h2>What fires, and what is missing?</h2></div></div><div class="tc-trigger-list">${tcTriggersHtml(tc)}</div></article>
+        <div class="tc-sources-wrap">${tcSourcesHtml(tc)}</div>
+      </div>`;
+    }
+    host.innerHTML = `${hero}${grid}`;
+  }
+
+  async function loadTradecraft(force = false) {
+    const mode = state.mode;
+    if (!force && state.tradecraft && state.tradecraftMode === mode) {
+      if (state.view === 'tradecraft') renderTradecraft();
+      return;
+    }
+    state.tradecraftLoading = true;
+    state.tradecraftError = null;
+    state.tradecraftMode = mode;
+    if (state.view === 'tradecraft') renderTradecraft();
+    try {
+      const doc = await fetchJSON(`/api/tradecraft?mode=${mode}`);
+      if (state.mode !== mode) return;
+      state.tradecraft = doc;
+      state.tradecraftMode = mode;
+      state.tcEntityId = null;
+      state.tcClaimId = null;
+    } catch (error) {
+      if (state.mode !== mode) return;
+      state.tradecraftError = error.message || 'Request failed';
+      state.tradecraft = null;
+    } finally {
+      if (state.mode === mode) {
+        state.tradecraftLoading = false;
+        if (state.view === 'tradecraft') renderTradecraft();
+      }
+    }
+  }
+
   // ---------- method & sources ----------
   function sourceStatus(source, mode) {
     if (source.status === 'reference') return { text: 'Reference', cls: 'reference' };
@@ -737,9 +1110,9 @@
 
     host.innerHTML = `
       <header class="method-hero">
-        <span class="eyebrow">METHOD &amp; SOURCES / V0.1</span>
+        <span class="eyebrow">METHOD &amp; SOURCES / V0.2</span>
         <h1>One PIR. One schema. <em>Two tiers.</em></h1>
-        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps.</p>
+        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter.</p>
       </header>
       <div class="method-grid">
         <article class="method-card full">
@@ -747,7 +1120,7 @@
           <h2>How a raw feed becomes a cue</h2>
           <p>Every connector returns the same event schema. Nothing reaches the map until it has a source, observed time, freshness, confidence tier, and URL. Static reference geometry is drawn separately from telemetry.</p>
           <div class="flow-steps">
-            <div class="flow-step"><b>01 / INGEST</b><strong>Poll on a schedule</strong><span>FIRMS, USGS, GDELT, and IODA are polled by a backend job, never by the browser.</span></div>
+            <div class="flow-step"><b>01 / INGEST</b><strong>Poll on a schedule</strong><span>FIRMS, USGS, GDELT, IODA, and NOAA SWPC Kp are polled by a backend job, never by the browser. Kp feeds a filter, not an event.</span></div>
             <div class="flow-step"><b>02 / NORMALIZE</b><strong>One event schema</strong><span>Each item carries source, observed_at, freshness_seconds, confidence_tier, url, and optional point geometry.</span></div>
             <div class="flow-step"><b>03 / SCORE</b><strong>Cluster and corroborate</strong><span>Point signals cluster inside ${esc(pir.radius_km)} km / ${esc(pir.window_hours)} h. AOI-scoped feeds attach by time only.</span></div>
             <div class="flow-step"><b>04 / BRIEF</b><strong>Render, do not decide</strong><span>Multi-source alerts render by default; raw layers and the daily Markdown/HTML brief are generated from storage.</span></div>
@@ -795,7 +1168,7 @@
         <article class="method-card full">
           <span class="eyebrow">Source register</span>
           <h2>Wired now, and mapped for later</h2>
-          <p>Only four feeds drive ${esc(pir.id)} in v0.1. The other rows are integration targets from the build spec; they are shown so missing coverage is explicit, not hidden.</p>
+          <p>Four event feeds drive ${esc(pir.id)}: FIRMS, USGS, GDELT, and IODA. NOAA SWPC Kp is wired as a space-weather filter, not an event cue. The other rows are integration targets from the build spec; they are shown so missing coverage is explicit, not hidden.</p>
           <div class="source-table-wrap">
             <table class="source-table">
               <thead><tr><th>Source</th><th>Access &amp; cadence</th><th>Status</th><th>Role &amp; handling rule</th></tr></thead>
@@ -831,6 +1204,7 @@
             <div class="mapping-row"><span>Order of battle / events</span><span>GDELT wired; ACLED / UCDP for baseline; adsb.lol and CelesTrak as reference</span></div>
             <div class="mapping-row"><span>Overhead imagery</span><span>Copernicus Data Space, ASF Vertex, Off-Nadir Delta (Sentinel-1 SAR, Sentinel-2)</span></div>
             <div class="mapping-row"><span>Briefing</span><span>Automated HTML + Markdown brief; LibreOffice or print-to-PDF</span></div>
+            <div class="mapping-row"><span>Part 2 tradecraft</span><span>Entity / link / claim graph, Admiralty 6×6, ACH matrix, independence gate, snapshots, SWPC Kp filter</span></div>
           </div>
         </article>
       </div>`;
@@ -927,7 +1301,7 @@
         <div class="brief-byline"><span>${esc(doc.edition)}</span><span>${esc(doc.word_count)} words</span><span>Auto-generated</span></div>
         ${sections}
         ${doc.method_note ? `<p class="brief-method-note"><strong>Method.</strong>${esc(doc.method_note)}</p>` : ''}
-        <footer class="brief-footer"><span>LATTICE v0.1 · public proxies only</span><span>Verify every item before operational use</span></footer>
+        <footer class="brief-footer"><span>LATTICE v0.2 · public proxies only</span><span>Verify every item before operational use</span></footer>
       </article>
       <aside class="brief-side">
         <div class="brief-side-card">
@@ -995,6 +1369,7 @@
     renderMapLayers();
     renderMethod();
     if (state.view === 'brief' && state.brief && state.brief.mode === state.mode) renderBrief();
+    if (state.view === 'tradecraft' && state.tradecraft && state.tradecraft.mode === state.mode) renderTradecraft();
   }
 
   function applyOverview(data, keepSelection = false) {
@@ -1068,18 +1443,25 @@
     state.brief = null;
     state.briefMode = null;
     state.briefError = null;
+    state.tradecraft = null;
+    state.tradecraftMode = null;
+    state.tradecraftError = null;
+    state.tcEntityId = null;
+    state.tcClaimId = null;
     setLayerPanel(false);
     closeDetailRail();
     updateModeUI();
     try {
       await loadOverview(false);
       if (state.view === 'brief') await loadBrief(true);
+      if (state.view === 'tradecraft') await loadTradecraft(true);
     } catch (error) {
       state.mode = previous;
       state.selectedId = null;
       updateModeUI();
       showToast(`Could not switch dataset: ${error.message}`, 'error', 7000);
       try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
+      if (state.view === 'tradecraft') loadTradecraft(true);
     }
   }
 
@@ -1091,6 +1473,11 @@
     state.brief = null;
     state.briefMode = null;
     state.briefError = null;
+    state.tradecraft = null;
+    state.tradecraftMode = null;
+    state.tradecraftError = null;
+    state.tcEntityId = null;
+    state.tcClaimId = null;
     state.mode = 'live';
     setLayerPanel(false);
     closeDetailRail();
@@ -1105,17 +1492,19 @@
       const ok = summary.connectors.filter((connector) => connector.status === 'ok').length;
       const stored = summary.connectors.reduce((sum, connector) => sum + (connector.stored || 0), 0);
       showToast(
-        `Live collection finished: ${ok} of ${summary.connectors.length} feeds returned usable events · ${stored} event(s) stored · ${summary.multi_source_alerts} alert(s).`,
+        `Live collection finished: ${ok} of ${summary.connectors.length} feeds returned usable data · ${stored} event(s) stored · ${summary.multi_source_alerts} alert(s).`,
         ok ? 'success' : 'warn',
         8000
       );
       if (state.view === 'brief') loadBrief(true);
+      if (state.view === 'tradecraft') loadTradecraft(true);
     } catch (error) {
       state.mode = previousMode;
       state.selectedId = null;
       updateModeUI();
       showToast(`Live collection failed: ${error.message}. Showing the ${previousMode} dataset.`, 'error', 8500);
       try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
+      if (state.view === 'tradecraft') loadTradecraft(true);
     } finally {
       state.collectRunning = false;
       workspace.classList.remove('is-busy');
@@ -1124,7 +1513,7 @@
   }
 
   function setView(view) {
-    if (!['cop', 'brief', 'method'].includes(view)) return;
+    if (!['cop', 'brief', 'tradecraft', 'method'].includes(view)) return;
     state.view = view;
     $$('.view').forEach((section) => section.classList.toggle('is-active', section.id === `view-${view}`));
     $$('.nav-item').forEach((button) => {
@@ -1137,6 +1526,10 @@
       closeDetailRail();
       if (state.brief && state.brief.mode === state.mode) renderBrief();
       loadBrief();
+    } else if (view === 'tradecraft') {
+      closeDetailRail();
+      if (state.tradecraft && state.tradecraft.mode === state.mode) renderTradecraft();
+      loadTradecraft();
     } else if (view === 'method') {
       renderMethod();
     } else if (view === 'cop' && map) {
@@ -1188,6 +1581,23 @@
       if (printButton) { window.print(); return; }
       const back = event.target.closest('[data-action="back-cop"]');
       if (back) setView('cop');
+    });
+    $('#tradecraft-inner')?.addEventListener('click', (event) => {
+      const retry = event.target.closest('[data-tc-retry]');
+      if (retry) { loadTradecraft(true); return; }
+      const demo = event.target.closest('[data-tc-demo]');
+      if (demo) { setMode('demo'); return; }
+      const reset = event.target.closest('[data-tc-reset]');
+      if (reset) { state.tcEntityId = null; state.tcClaimId = null; renderTradecraft(); return; }
+      const claim = event.target.closest('[data-tc-claim]');
+      if (claim) { state.tcClaimId = claim.dataset.tcClaim; renderTradecraft(); return; }
+      const entity = event.target.closest('[data-tc-entity]');
+      if (entity) {
+        const id = entity.dataset.tcEntity;
+        state.tcEntityId = state.tcEntityId === id ? null : id;
+        state.tcClaimId = null;
+        renderTradecraft();
+      }
     });
 
     $('#layers-btn')?.addEventListener('click', () => setLayerPanel(!state.layerPanelOpen));

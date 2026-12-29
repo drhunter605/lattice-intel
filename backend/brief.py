@@ -313,7 +313,7 @@ def _render_markdown(
     add("---")
     add("")
     add(
-        "LATTICE v0.1 · Public proxies only. No classified data, raw intercepts, or "
+        "LATTICE v0.2 · Public proxies only. No classified data, raw intercepts, or "
         "classified weapons tables are used. Verify every item before operational use."
     )
     add("")

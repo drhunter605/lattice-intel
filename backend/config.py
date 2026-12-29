@@ -91,6 +91,33 @@ RECENT_1H_BONUS = 8
 RECENT_3H_BONUS = 5
 RECENT_6H_BONUS = 2
 
+# ---------------------------------------------------------------------------
+# Part 2: multi-INT tradecraft constants
+# ---------------------------------------------------------------------------
+KP_STORM_THRESHOLD = 5.0
+KP_STALE_SECONDS = 3600
+ACH_REQUIRED_GROUPS = 2
+
+ADMIRALTY_SOURCE = {
+    "A": "Completely reliable",
+    "B": "Usually reliable",
+    "C": "Fairly reliable",
+    "D": "Not usually reliable",
+    "E": "Unreliable",
+    "F": "Cannot be judged",
+}
+ADMIRALTY_CRED = {
+    1: "Confirmed by other sources",
+    2: "Probably true",
+    3: "Possibly true",
+    4: "Doubtful",
+    5: "Improbable",
+    6: "Cannot be judged",
+}
+ENTITY_TYPES = ["Person", "Company", "Vessel", "Satellite", "Facility", "Wallet", "Domain"]
+LINK_RELATIONS = ["OWNS", "OPERATES", "TRANSFERRED_TO", "SANCTIONED_BY", "CONJUNCTION_WITH", "RESOLVES_TO"]
+ACH_STATES = ["consistent", "inconsistent", "n/a"]
+
 CATEGORY_META = {
     "thermal": {"label": "Thermal", "short": "Thermal", "color": "#ff6b45"},
     "seismic": {"label": "Seismic", "short": "Seismic", "color": "#f3c969"},
@@ -168,6 +195,22 @@ SOURCE_CATALOG = [
         ),
     },
     {
+        "id": "swpc_kp",
+        "name": "NOAA SWPC Kp",
+        "feed": "Planetary K-index (1-min JSON)",
+        "category": "space",
+        "role": "Space weather / GNSS filter",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "1 min",
+        "license": "NOAA open data",
+        "url": "https://www.swpc.noaa.gov/products/planetary-k-index",
+        "note": (
+            "Global geomagnetic index. Kp >= 5 suppresses GNSS and RIPE-style "
+            "outage cues before they are flagged as jamming; it is a filter, not a cue."
+        ),
+    },
+    {
         "id": "cloudflare_radar",
         "name": "Cloudflare Radar",
         "feed": "Traffic anomalies / DNS",
@@ -179,7 +222,7 @@ SOURCE_CATALOG = [
         "license": "Cloudflare API terms",
         "url": "https://radar.cloudflare.com/",
         "note": (
-            "Optional second outage feed. Not wired in v0.1; IODA covers the "
+            "Optional second outage feed. Not wired in v0.2; IODA covers the "
             "outage category for now. Add a token-backed connector next."
         ),
     },
@@ -212,7 +255,7 @@ SOURCE_CATALOG = [
         "url": "https://celestrak.org/",
         "note": (
             "Public and commercial satellites only. Planned pass-prediction "
-            "job over the AOI; not in the v0.1 ingestion loop."
+            "job over the AOI; not in the v0.2 ingestion loop."
         ),
     },
     {
@@ -250,6 +293,34 @@ SOURCE_CATALOG = [
 ]
 
 SOURCE_BY_ID = {item["id"]: item for item in SOURCE_CATALOG}
+
+# Part 2 multi-INT register. Wired here means it runs in the live loop; every
+# other row is an integration target and is never presented as live coverage.
+MULTI_INT_SOURCES = [
+    {"id": "swpc_kp", "module": "Space", "name": "NOAA SWPC Kp", "status": "wired", "access": "Keyless JSON, 1-min", "license": "NOAA open data", "note": "Global Kp. Values >= 5 suppress GNSS/RIPE outage cues instead of confirming jamming."},
+    {"id": "celestrak", "module": "Space", "name": "CelesTrak GP / TLE / SATCAT", "status": "reference", "access": "Keyless (non-5-digit IDs; SATCAT split below ID 70000)", "license": "Public catalog; check series notes", "note": "Planned epoch-diff for delta-V and inclination shifts. Public/commercial objects only."},
+    {"id": "satnogs_ncei", "module": "Space", "name": "SatNOGS DB + NCEI archive", "status": "reference", "access": "SatNOGS API token; NCEI archive", "license": "Open / check per dataset", "note": "RF observations and space-weather history are not polled in v0.2."},
+    {"id": "gfw", "module": "Maritime", "name": "Global Fishing Watch", "status": "reference", "access": "Free non-commercial API key; cite GFW", "license": "Non-commercial, attribution", "note": "Identity, encounters, loitering, port visits, SAR detections, and offshore infrastructure. Drives the shadow-fleet trigger when keyed."},
+    {"id": "equasis", "module": "Maritime", "name": "Equasis registry", "status": "reference", "access": "Free account; manual or export", "license": "Equasis terms; cite", "note": "Vessel and inspection records. Used to resolve IMO to registered owner in the synthetic demo case."},
+    {"id": "ais_opensource", "module": "Maritime", "name": "Open Waters / AISHub / Digitraffic / Kystverket", "status": "reference", "access": "WebSocket or receiver exchange; regional feeds", "license": "Per provider; AISHub is give-to-get", "note": "aisstream.io is excluded: shutdown 2026-12-31 UTC and no new keys. No AIS socket is open in v0.2."},
+    {"id": "gebco_telegeography", "module": "Maritime", "name": "GEBCO_2026 + TeleGeography Cable Map", "status": "reference", "access": "GEBCO bulk NetCDF (~7 GB); TeleGeography keyless API v3", "license": "GEBCO open; TeleGeography terms, cite", "note": "Submarine cable geometry and undersea terrain are reference data, not live telemetry."},
+    {"id": "rynda_vesselfinder", "module": "Maritime", "name": "Rynda / VesselFinder fallbacks", "status": "reference", "access": "Free tier / commercial API", "license": "Per provider", "note": "Fallback identity and sanctions/PSC checks. Not wired in v0.2."},
+    {"id": "copernicus_dem", "module": "Ground", "name": "Copernicus DEM GLO-30 / GLO-90", "status": "reference", "access": "Free Copernicus account", "license": "Copernicus open data", "note": "Terrain for viewshed and route scoring. Bulk rasters are not downloaded by the app."},
+    {"id": "worldcover", "module": "Ground", "name": "ESA WorldCover v200 (2021)", "status": "reference", "access": "S3 --no-sign-request, 10 m", "license": "CC BY 4.0", "note": "11 land-cover classes; planned trafficability input with OSM Overpass and slope."},
+    {"id": "osm_overpass", "module": "Ground", "name": "OSM Overpass API", "status": "reference", "access": "Keyless", "license": "ODbL, attribution", "note": "Roads, bridges, rail, industrial and nuclear features. Ground route trigger is defined but its inputs are not wired."},
+    {"id": "umbra_vantor", "module": "Ground", "name": "Umbra Open Data + Vantor Open Data", "status": "reference", "access": "AWS open buckets; sample scenes", "license": "Umbra CC BY 4.0; Vantor CC BY-NC 4.0", "note": "Umbra SAR to 25 cm; Vantor optical disaster imagery. Analyst-pulled after a cue; Vantor is non-commercial."},
+    {"id": "ripe_atlas", "module": "SIGINT / Cyber", "name": "RIPE Atlas", "status": "reference", "access": "Keyless read; avoid v1", "license": "RIPE Atlas terms", "note": "Planned ping/traceroute/DNS/TLS/NTP probes. Keyed measurement creation and v1 API are not used."},
+    {"id": "abusech", "module": "SIGINT / Cyber", "name": "abuse.ch URLhaus + ThreatFox", "status": "reference", "access": "Free Auth-Key", "license": "abuse.ch terms", "note": "URLhaus v2 CSV/JSON every 5 min; poll no faster. ThreatFox API. No connector in v0.2."},
+    {"id": "kiwisdr", "module": "SIGINT / Cyber", "name": "KiwiSDR", "status": "reference", "access": "Manual / permitted use only", "license": "Not open source; no scraping", "note": "HF receivers 0-30 MHz. LATTICE does not scrape or automate KiwiSDR."},
+    {"id": "earthscope", "module": "MASINT", "name": "EarthScope Consortium API", "status": "reference", "access": "Free IdM + bearer token", "license": "EarthScope terms, cite", "note": "Beta OpenAPI seismic supplement to USGS. Not wired in v0.2."},
+    {"id": "safecast_openaq", "module": "MASINT", "name": "Safecast + OpenAQ", "status": "reference", "access": "Safecast CSV/API; OpenAQ API (2026 provenance rules)", "license": "Safecast CC0; OpenAQ per source", "note": "Radiation and air-quality spikes for the MASINT ACH queue. Not wired in v0.2."},
+    {"id": "wyvern_constellr", "module": "MASINT", "name": "Wyvern + Constellr sample data", "status": "reference", "access": "Sample scenes", "license": "Wyvern CC BY 4.0; Constellr sample terms", "note": "Hyperspectral (5.3 m, 110+ bands) and sample thermal LST. Analyst-pulled, not live."},
+    {"id": "opensanctions_ofac", "module": "FININT", "name": "OpenSanctions + OFAC SDN static lists", "status": "reference", "access": "OpenSanctions bulk/MCP; OFAC SLS keyless SDN CSV/XML", "license": "OpenSanctions terms; OFAC public domain", "note": "Screening targets for the shadow-fleet trigger. Demo uses a synthetic match, not a real designation."},
+    {"id": "gleif", "module": "FININT", "name": "GLEIF LEI", "status": "reference", "access": "Keyless, CORS, parent trees", "license": "CC0", "note": "Ownership and parent resolution. Planned step from IMO/owner to corporate hierarchy."},
+    {"id": "us_records", "module": "FININT", "name": "SEC EDGAR / USAspending / Federal Register / Grants.gov / FiscalData / api.data.gov", "status": "reference", "access": "Keyless JSON/XBRL; free api.data.gov key for SAM.gov, Census, FRED, BLS, Congress.gov", "license": "US government public data", "note": "Ownership, filings, awards and sanctions context. Not included in v0.2."},
+    {"id": "icij", "module": "FININT", "name": "ICIJ Offshore Leaks", "status": "reference", "access": "Bulk database", "license": "ODbL / CC BY-SA, cite ICIJ", "note": "810k+ offshore entities for fuzzy ownership matching. Bulk data is not bundled."},
+    {"id": "gnss_h3_method", "module": "Space", "name": "GNSS jamming (gpsjam H3 method)", "status": "reference", "access": "No ADS-B connector in v0.2", "license": "Method reference only", "note": "Kp filter is implemented and tested so GNSS/RIPE cues can be suppressed during storms."},
+]
 
 
 def source_name(source_id: str) -> str:

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Any, Iterable
 
 from .config import DB_PATH, SOURCE_BY_ID, source_name
-from .models import NormalizedEvent
+from .models import ClaimRecord, EntityRecord, LinkRecord, NormalizedEvent, SnapshotRecord
 from .normalize import freshness_seconds, from_iso, to_iso, utcnow
 
 
@@ -95,6 +95,79 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS entities (
+                dataset TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                entity_type TEXT NOT NULL,
+                name TEXT NOT NULL,
+                identifiers_json TEXT NOT NULL DEFAULT '{}',
+                source_list_json TEXT NOT NULL DEFAULT '[]',
+                observed_at TEXT NOT NULL,
+                lat REAL,
+                lon REAL,
+                summary TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (dataset, entity_id)
+            );
+            CREATE TABLE IF NOT EXISTS links (
+                dataset TEXT NOT NULL,
+                src_id TEXT NOT NULL,
+                dst_id TEXT NOT NULL,
+                relation TEXT NOT NULL,
+                valid_from TEXT,
+                valid_to TEXT,
+                url TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (dataset, src_id, dst_id, relation)
+            );
+            CREATE TABLE IF NOT EXISTS snapshots (
+                dataset TEXT NOT NULL,
+                snapshot_hash TEXT NOT NULL,
+                url TEXT NOT NULL,
+                captured_at TEXT NOT NULL,
+                http_status INTEGER,
+                content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+                bytes INTEGER NOT NULL DEFAULT 0,
+                title TEXT NOT NULL DEFAULT '',
+                official_status TEXT NOT NULL DEFAULT 'Unassessed',
+                forgeability TEXT NOT NULL DEFAULT 'Not assessed',
+                content BLOB NOT NULL,
+                PRIMARY KEY (dataset, snapshot_hash)
+            );
+            CREATE TABLE IF NOT EXISTS claims (
+                dataset TEXT NOT NULL,
+                claim_id TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                statement TEXT NOT NULL,
+                admiralty_source TEXT NOT NULL,
+                admiralty_cred INTEGER NOT NULL,
+                independent_group_id TEXT NOT NULL,
+                snapshot_hash TEXT NOT NULL DEFAULT '',
+                ach_scores_json TEXT NOT NULL DEFAULT '{}',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                observed_at TEXT NOT NULL,
+                source_label TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (dataset, claim_id)
+            );
+            CREATE TABLE IF NOT EXISTS ach_cases (
+                dataset TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                question TEXT NOT NULL DEFAULT '',
+                hypotheses_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (dataset, case_id)
+            );
+            CREATE TABLE IF NOT EXISTS environment_state (
+                dataset TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                value_json TEXT NOT NULL DEFAULT '{}',
+                source TEXT NOT NULL DEFAULT '',
+                message TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (dataset, kind)
             );
             """
         )
@@ -238,6 +311,8 @@ def delete_dataset(dataset: str) -> None:
         conn.execute("DELETE FROM events WHERE dataset = ?", (dataset,))
         conn.execute("DELETE FROM alerts WHERE dataset = ?", (dataset,))
         conn.execute("DELETE FROM ingest_runs WHERE dataset = ?", (dataset,))
+        for table in ("entities", "links", "snapshots", "claims", "ach_cases", "environment_state"):
+            conn.execute(f"DELETE FROM {table} WHERE dataset = ?", (dataset,))
         conn.commit()
 
 
@@ -403,3 +478,337 @@ def get_meta(key: str, default: str | None = None) -> str | None:
     with closing(_connect()) as conn:
         row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
     return row["value"] if row else default
+
+
+# ---------------------------------------------------------------------------
+# Part 2: FollowTheMoney-compatible entities, links, claims, snapshots, ACH
+# ---------------------------------------------------------------------------
+
+def upsert_entities(dataset: str, entities: Iterable[EntityRecord], now: datetime | None = None) -> int:
+    count = 0
+    with closing(_connect()) as conn:
+        for entity in entities:
+            conn.execute(
+                """
+                INSERT INTO entities (
+                    dataset, entity_id, entity_type, name, identifiers_json,
+                    source_list_json, observed_at, lat, lon, summary, url
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset, entity_id) DO UPDATE SET
+                    entity_type = excluded.entity_type,
+                    name = excluded.name,
+                    identifiers_json = excluded.identifiers_json,
+                    source_list_json = excluded.source_list_json,
+                    observed_at = excluded.observed_at,
+                    lat = excluded.lat,
+                    lon = excluded.lon,
+                    summary = excluded.summary,
+                    url = excluded.url
+                """,
+                (
+                    dataset,
+                    entity.entity_id,
+                    entity.entity_type,
+                    entity.name,
+                    json.dumps(entity.identifiers, ensure_ascii=False),
+                    json.dumps(entity.source_list, ensure_ascii=False),
+                    to_iso(entity.observed_at),
+                    entity.lat,
+                    entity.lon,
+                    entity.summary,
+                    entity.url,
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def upsert_links(dataset: str, links: Iterable[LinkRecord]) -> int:
+    count = 0
+    with closing(_connect()) as conn:
+        for link in links:
+            conn.execute(
+                """
+                INSERT INTO links (
+                    dataset, src_id, dst_id, relation, valid_from, valid_to, url
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset, src_id, dst_id, relation) DO UPDATE SET
+                    valid_from = excluded.valid_from,
+                    valid_to = excluded.valid_to,
+                    url = excluded.url
+                """,
+                (
+                    dataset,
+                    link.src_id,
+                    link.dst_id,
+                    link.relation,
+                    to_iso(link.valid_from) if link.valid_from else None,
+                    to_iso(link.valid_to) if link.valid_to else None,
+                    link.url,
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def upsert_snapshots(dataset: str, snapshots: Iterable[SnapshotRecord]) -> int:
+    count = 0
+    with closing(_connect()) as conn:
+        for snapshot in snapshots:
+            conn.execute(
+                """
+                INSERT INTO snapshots (
+                    dataset, snapshot_hash, url, captured_at, http_status,
+                    content_type, bytes, title, official_status, forgeability, content
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset, snapshot_hash) DO UPDATE SET
+                    url = excluded.url,
+                    captured_at = excluded.captured_at,
+                    http_status = excluded.http_status,
+                    content_type = excluded.content_type,
+                    bytes = excluded.bytes,
+                    title = excluded.title,
+                    official_status = excluded.official_status,
+                    forgeability = excluded.forgeability,
+                    content = excluded.content
+                """,
+                (
+                    dataset,
+                    snapshot.snapshot_hash,
+                    snapshot.url,
+                    to_iso(snapshot.captured_at),
+                    snapshot.http_status,
+                    snapshot.content_type,
+                    len(snapshot.content),
+                    snapshot.title,
+                    snapshot.official_status,
+                    snapshot.forgeability,
+                    sqlite3.Binary(snapshot.content),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def upsert_claims(dataset: str, claims: Iterable[ClaimRecord]) -> int:
+    count = 0
+    with closing(_connect()) as conn:
+        for claim in claims:
+            conn.execute(
+                """
+                INSERT INTO claims (
+                    dataset, claim_id, entity_id, statement, admiralty_source,
+                    admiralty_cred, independent_group_id, snapshot_hash,
+                    ach_scores_json, tags_json, observed_at, source_label, url
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset, claim_id) DO UPDATE SET
+                    entity_id = excluded.entity_id,
+                    statement = excluded.statement,
+                    admiralty_source = excluded.admiralty_source,
+                    admiralty_cred = excluded.admiralty_cred,
+                    independent_group_id = excluded.independent_group_id,
+                    snapshot_hash = excluded.snapshot_hash,
+                    ach_scores_json = excluded.ach_scores_json,
+                    tags_json = excluded.tags_json,
+                    observed_at = excluded.observed_at,
+                    source_label = excluded.source_label,
+                    url = excluded.url
+                """,
+                (
+                    dataset,
+                    claim.claim_id,
+                    claim.entity_id,
+                    claim.statement,
+                    claim.admiralty_source,
+                    claim.admiralty_cred,
+                    claim.independent_group_id,
+                    claim.snapshot_hash,
+                    json.dumps(claim.ach_scores),
+                    json.dumps(claim.tags),
+                    to_iso(claim.observed_at),
+                    claim.source_label,
+                    claim.url,
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def upsert_ach_cases(dataset: str, cases: Iterable[dict[str, Any]], now: datetime | None = None) -> int:
+    now = now or utcnow()
+    count = 0
+    with closing(_connect()) as conn:
+        for case in cases:
+            conn.execute(
+                """
+                INSERT INTO ach_cases (
+                    dataset, case_id, title, question, hypotheses_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset, case_id) DO UPDATE SET
+                    title = excluded.title,
+                    question = excluded.question,
+                    hypotheses_json = excluded.hypotheses_json,
+                    created_at = excluded.created_at
+                """,
+                (
+                    dataset,
+                    case["case_id"],
+                    case["title"],
+                    case.get("question", ""),
+                    json.dumps(case.get("hypotheses", [])),
+                    to_iso(now),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_entities(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM entities WHERE dataset = ? ORDER BY entity_type, name",
+            (dataset,),
+        ).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["identifiers"] = json.loads(item.pop("identifiers_json") or "{}")
+        item["source_list"] = json.loads(item.pop("source_list_json") or "[]")
+        items.append(item)
+    return items
+
+
+def list_links(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM links WHERE dataset = ? ORDER BY relation, src_id, dst_id",
+            (dataset,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def list_claims(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM claims WHERE dataset = ? ORDER BY claim_id",
+            (dataset,),
+        ).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["ach_scores"] = json.loads(item.pop("ach_scores_json") or "{}")
+        item["tags"] = json.loads(item.pop("tags_json") or "[]")
+        items.append(item)
+    return items
+
+
+def list_ach_cases(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM ach_cases WHERE dataset = ? ORDER BY case_id",
+            (dataset,),
+        ).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["hypotheses"] = json.loads(item.pop("hypotheses_json") or "[]")
+        items.append(item)
+    return items
+
+
+def _snapshot_from_row(row: sqlite3.Row, include_content: bool = False) -> dict[str, Any]:
+    content = bytes(row["content"] or b"")
+    text = content.decode("utf-8", errors="replace")
+    item = {
+        "dataset": row["dataset"],
+        "snapshot_hash": row["snapshot_hash"],
+        "url": row["url"],
+        "captured_at": row["captured_at"],
+        "http_status": row["http_status"],
+        "content_type": row["content_type"],
+        "bytes": row["bytes"],
+        "title": row["title"],
+        "official_status": row["official_status"],
+        "forgeability": row["forgeability"],
+        "excerpt": " ".join(text[:320].split()),
+        "hash_verified": hashlib.sha256(content).hexdigest() == row["snapshot_hash"],
+    }
+    if include_content:
+        item["content"] = content
+    return item
+
+
+def list_snapshots(dataset: str, include_content: bool = False) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM snapshots WHERE dataset = ? ORDER BY captured_at DESC, snapshot_hash",
+            (dataset,),
+        ).fetchall()
+    return [_snapshot_from_row(row, include_content) for row in rows]
+
+
+def get_snapshot(dataset: str, snapshot_hash: str, include_content: bool = False) -> dict[str, Any] | None:
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT * FROM snapshots WHERE dataset = ? AND snapshot_hash = ?",
+            (dataset, snapshot_hash),
+        ).fetchone()
+    return _snapshot_from_row(row, include_content) if row else None
+
+
+def has_tradecraft(dataset: str) -> bool:
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM ach_cases WHERE dataset = ? LIMIT 1", (dataset,)
+        ).fetchone()
+    return row is not None
+
+
+def set_environment_state(
+    dataset: str,
+    kind: str,
+    observed_at: datetime,
+    value: dict[str, Any],
+    source: str = "",
+    message: str = "",
+) -> None:
+    with closing(_connect()) as conn:
+        conn.execute(
+            """
+            INSERT INTO environment_state (
+                dataset, kind, observed_at, value_json, source, message
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(dataset, kind) DO UPDATE SET
+                observed_at = excluded.observed_at,
+                value_json = excluded.value_json,
+                source = excluded.source,
+                message = excluded.message
+            """,
+            (
+                dataset,
+                kind,
+                to_iso(observed_at),
+                json.dumps(value, ensure_ascii=False, default=str),
+                source,
+                message[:500],
+            ),
+        )
+        conn.commit()
+
+
+def get_environment_state(dataset: str, kind: str) -> dict[str, Any] | None:
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT * FROM environment_state WHERE dataset = ? AND kind = ?",
+            (dataset, kind),
+        ).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    item["value"] = json.loads(item.pop("value_json") or "{}")
+    return item

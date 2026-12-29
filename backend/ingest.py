@@ -16,7 +16,7 @@ from .config import (
     TECTONIC_SEISMIC_WEIGHT,
     source_name,
 )
-from .connectors import fetch_firms, fetch_gdelt, fetch_ioda, fetch_usgs
+from .connectors import fetch_firms, fetch_gdelt, fetch_ioda, fetch_swpc_kp, fetch_usgs
 from .connectors.base import ConnectorResult
 from .db import (
     add_ingest_run,
@@ -28,9 +28,10 @@ from .db import (
     list_events,
     load_alerts,
     prune_events,
+    set_environment_state,
     upsert_events,
 )
-from .normalize import to_iso, utcnow
+from .normalize import from_iso, to_iso, utcnow
 from .scoring import build_alerts_from_events
 from .seed import seed_demo_if_needed
 
@@ -39,6 +40,7 @@ CONNECTORS: list[tuple[str, Callable[[httpx.Client, datetime], ConnectorResult]]
     ("usgs_quake", fetch_usgs),
     ("gdelt_doc", fetch_gdelt),
     ("ioda", fetch_ioda),
+    ("swpc_kp", fetch_swpc_kp),
 ]
 
 USER_AGENT = "LATTICE-OSINT/0.1 (public-data research prototype)"
@@ -74,6 +76,21 @@ def run_live_ingest() -> dict[str, Any]:
             stored = 0
             if result.status == "ok" and result.events:
                 stored = upsert_events("live", result.events, now)
+            if source == "swpc_kp" and result.status == "ok" and result.data:
+                kp_observed = now
+                if result.data.get("observed_at"):
+                    try:
+                        kp_observed = from_iso(result.data["observed_at"])
+                    except (TypeError, ValueError):
+                        kp_observed = now
+                set_environment_state(
+                    "live",
+                    "kp",
+                    kp_observed,
+                    result.data,
+                    source=source,
+                    message=result.message,
+                )
             add_ingest_run(
                 dataset="live",
                 source=source,
@@ -116,7 +133,7 @@ def _build_data_gaps(mode: str, runs: list[dict[str, Any]]) -> list[str]:
         )
         gaps.append(
             "Cloudflare Radar, adsb.lol, CelesTrak, Copernicus imagery, and ACLED/UCDP "
-            "are reference-only in v0.1 and are not in the PIR-01 trigger loop."
+            "are reference-only in v0.2 and are not in the PIR-01 trigger loop."
         )
         return gaps
 

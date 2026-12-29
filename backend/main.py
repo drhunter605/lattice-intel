@@ -4,15 +4,28 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from . import __version__
 from .brief import build_brief
 from .config import FRONTEND_DIR, PIR
+from .db import get_snapshot
 from .ingest import get_overview, run_live_ingest
 from .seed import seed_demo_if_needed
+from .snapshots import capture_snapshot, snapshot_content
+from .tradecraft import get_tradecraft
+
+
+class SnapshotRequest(BaseModel):
+    url: str = Field(..., min_length=8, max_length=2048)
+    text: str | None = Field(default=None, max_length=5_000_000)
+    official_status: str = Field(default="", max_length=160)
+    forgeability: str = Field(default="", max_length=160)
+
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
@@ -23,7 +36,10 @@ async def _lifespan(_app: FastAPI):
 app = FastAPI(
     title="LATTICE",
     version=__version__,
-    description="Open-source all-source fusion core for one PIR. Public proxy feeds only.",
+    description=(
+        "Open-source all-source fusion core for one PIR, plus a multi-INT tradecraft layer. "
+        "Public feeds and synthetic demo data only."
+    ),
     lifespan=_lifespan,
 )
 
@@ -72,6 +88,51 @@ def brief_markdown(mode: str = Query("demo", pattern="^(demo|live)$")) -> Respon
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{doc["filename"]}"'},
     )
+
+
+@app.get("/api/tradecraft")
+def tradecraft(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
+    return get_tradecraft(mode)
+
+
+@app.post("/api/snapshots", status_code=201)
+def create_snapshot(
+    payload: SnapshotRequest,
+    mode: str = Query("live", pattern="^(demo|live)$"),
+) -> dict:
+    """Capture a URL or supplied text as a hash-addressed evidence snapshot."""
+    try:
+        return capture_snapshot(
+            mode,
+            url=payload.url,
+            text=payload.text,
+            official_status=payload.official_status or "Unassessed — captured by analyst",
+            forgeability=payload.forgeability or "Not assessed",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Snapshot fetch failed: {type(exc).__name__}: {str(exc)[:160]}",
+        ) from exc
+
+
+@app.get("/api/snapshots/{snapshot_hash}")
+def snapshot_meta(snapshot_hash: str, mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
+    snapshot = get_snapshot(mode, snapshot_hash)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    return snapshot
+
+
+@app.get("/api/snapshots/{snapshot_hash}/content")
+def snapshot_raw(snapshot_hash: str, mode: str = Query("demo", pattern="^(demo|live)$")) -> Response:
+    result = snapshot_content(mode, snapshot_hash)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    content, content_type = result
+    return Response(content=content, media_type=content_type)
 
 
 @app.get("/api/meta")
