@@ -197,7 +197,7 @@ The UI never calls FIRMS, USGS, GDELT, or IODA. It only calls the API above.
 - The activity strip shows binned event counts and the unlocated count. It does not guess coordinates for AOI-scoped items.
 - Static reference layers (AOI polygon, place names) use distinct styling and a "static reference" label.
 - Mode is stored in `localStorage`. The notice strip always states which dataset is active: amber for synthetic demo, cyan for live public feeds.
-- Brief view includes print CSS sized for A4 one-page output. Method view lists the source register, scoring weights, and caveats.
+- Brief view includes print CSS with 12 mm page margins, so the browser print dialog can export a clean PDF. Method view lists the source register, scoring weights, and caveats.
 
 ## Brief
 
