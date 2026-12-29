@@ -124,6 +124,14 @@ If a source is skipped, empty, late, or broken:
 - **Entity scope only.** Targets are limited to facility, vessel, aircraft, spectrum, company, and infrastructure. `private_individual`, `person`, unknown types, mixed sets containing them, and empty target sets are rejected. No private-individual tracking dossiers.
 - **Shared spine and local cost.** Part 5 reuses Splink ER, ICS 206-01 provenance, the human ACH queue, the AIS anti-spoofing gate, query OPSEC/cache, and Part 2 SWPC Kp. Data is $0; budget local disk and bandwidth for HDF5, GeoParquet, and raster caches and clip to AOIs. No Part 5 download or API call runs in v0.5.
 
+## 10e. Part 6 outbound handling additions
+
+- **One guarded outbound path.** Every wired connector calls `HttpClient.fetch_with_guard(provider, url, params, ttl_s)`. Connector files have no raw HTTP get or fetch calls. A missing or invalid provider rate-limit policy raises `RateLimitConfigError` before any network call (fail closed).
+- **30-minute REST baseline.** Active REST providers use `interval_seconds = 1800` or greater. The scheduler defaults to 1,800 seconds and floors lower values to 1,800. Bulk/delta policies use 86,400 seconds and are not on the REST loop.
+- **Cache and conditional re-checks.** Responses are stored in `http_guard_cache` keyed by `(provider, endpoint, params_hash)`. Within TTL, cached bytes are returned without network. Re-checks send `If-None-Match` and `If-Modified-Since`; HTTP 304 reuses stored bytes as a zero-payload cache hit. Attempt state in `http_guard_state` enforces cadence even after a failed non-retryable attempt.
+- **Token bucket and circuit breaker.** `api_usage_log` has `provider`, `window_start`, `req_count`, `last_429_at`, and `circuit_open_until`; counters persist across restarts. Every network attempt, including retries, consumes a token. On 429/5xx/transport failure the guard honors `Retry-After` or sleeps `base * 2^attempt + jitter`, up to 5 retries. After the failed loop, that provider is paused for 1,800 seconds; other providers continue. Health is logged to `ingest_health`.
+- **No new source is wired.** Part 6 only paces the 5 existing live connectors. The 17 other provider policies are configuration for future adapters. Snapshot URL capture remains a manual evidence path with its own SSRF checks.
+
 ## 11. Analyst use
 
 Before escalating a cue:

@@ -5,9 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import httpx
-
 from ..config import PIR
+from ..http_guard import HttpClient
 from ..models import NormalizedEvent
 from ..normalize import utcnow
 from .base import ConnectorResult
@@ -65,7 +64,7 @@ def normalize_usgs_geojson(payload: dict[str, Any], now: datetime | None = None)
     return events
 
 
-def fetch_usgs(client: httpx.Client, now: datetime | None = None) -> ConnectorResult:
+def fetch_usgs(client: HttpClient, now: datetime | None = None) -> ConnectorResult:
     now = now or utcnow()
     bbox = PIR["bbox"]
     start = now - timedelta(hours=PIR["lookback_hours"])
@@ -81,7 +80,7 @@ def fetch_usgs(client: httpx.Client, now: datetime | None = None) -> ConnectorRe
         "orderby": "time",
         "limit": 50,
     }
-    response = client.get(USGS_ENDPOINT, params=params)
+    response = client.fetch_with_guard("usgs_quake", USGS_ENDPOINT, params, 1800)
     response.raise_for_status()
     payload = response.json()
     events = normalize_usgs_geojson(payload, now)

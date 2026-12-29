@@ -9,9 +9,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import httpx
-
 from ..config import KP_STORM_THRESHOLD
+from ..http_guard import HttpClient
 from ..normalize import to_iso, utcnow
 from ..ops import SWPC_SCHEMA_VERSION, check_swpc_schema
 from .base import ConnectorResult
@@ -64,9 +63,9 @@ def normalize_swpc_kp(payload: Any, now: datetime | None = None) -> dict[str, An
     return latest
 
 
-def fetch_swpc_kp(client: httpx.Client, now: datetime | None = None) -> ConnectorResult:
+def fetch_swpc_kp(client: HttpClient, now: datetime | None = None) -> ConnectorResult:
     now = now or utcnow()
-    response = client.get(SWPC_URL)
+    response = client.fetch_with_guard("swpc_kp", SWPC_URL, None, 1800)
     if response.status_code >= 400:
         detail = " ".join(response.text.split())[:160]
         return ConnectorResult(

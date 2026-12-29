@@ -7,9 +7,8 @@ import io
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import httpx
-
 from ..config import FIRMS_MAP_KEY, PIR
+from ..http_guard import HttpClient
 from ..models import NormalizedEvent
 from ..normalize import haversine_km, in_bbox, utcnow
 from .base import ConnectorResult
@@ -129,7 +128,7 @@ def normalize_firms_csv(csv_text: str, now: datetime | None = None) -> list[Norm
     return events
 
 
-def fetch_firms(client: httpx.Client, now: datetime | None = None) -> ConnectorResult:
+def fetch_firms(client: HttpClient, now: datetime | None = None) -> ConnectorResult:
     now = now or utcnow()
     if not FIRMS_MAP_KEY:
         return ConnectorResult(
@@ -145,7 +144,7 @@ def fetch_firms(client: httpx.Client, now: datetime | None = None) -> ConnectorR
         "https://firms.modaps.eosdis.nasa.gov/api/area/csv/"
         f"{FIRMS_MAP_KEY}/VIIRS_SNPP_NRT/{area}/1"
     )
-    response = client.get(url)
+    response = client.fetch_with_guard("firms_viirs", url, None, 1800)
     if response.status_code >= 400:
         detail = " ".join(response.text.split())[:180]
         return ConnectorResult(

@@ -1,5 +1,7 @@
 # Part 5: Free mosaic triangulation add-on (2026)
 
+**v0.6 note:** Part 6 adds the shared outbound rate-limit and cadence guard. It changes no Part 5 counts, exclusions, or join outcomes; no Part 5 source is polled. See [part6.md](part6.md).
+
 This page covers the **Part 5** build (v0.5). Part 5 joins orthogonal planes (bureaucracy, physics, movement, ownership) on the shared Part 2–4 spine. It adds 23 free-source slots, 5 cross-plane join patterns, mandatory guardrails, and 2026 source changes.
 
 ## Status in v0.5

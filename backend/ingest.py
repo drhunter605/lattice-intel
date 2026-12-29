@@ -5,12 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Callable
 
-import httpx
-
 from .config import (
     CATEGORY_META,
     PIR,
-    REQUEST_TIMEOUT_SECONDS,
     SCORE_WEIGHTS,
     SOURCE_CATALOG,
     TECTONIC_SEISMIC_WEIGHT,
@@ -18,6 +15,7 @@ from .config import (
 )
 from .connectors import fetch_firms, fetch_gdelt, fetch_ioda, fetch_swpc_kp, fetch_usgs
 from .connectors.base import ConnectorResult
+from .http_guard import HttpClient, USER_AGENT
 from .db import (
     add_ingest_run,
     delete_alert_rows,
@@ -36,16 +34,13 @@ from .ops import record_connector_ops
 from .scoring import build_alerts_from_events
 from .seed import seed_demo_if_needed
 
-CONNECTORS: list[tuple[str, Callable[[httpx.Client, datetime], ConnectorResult]]] = [
+CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] = [
     ("firms_viirs", fetch_firms),
     ("usgs_quake", fetch_usgs),
     ("gdelt_doc", fetch_gdelt),
     ("ioda", fetch_ioda),
     ("swpc_kp", fetch_swpc_kp),
 ]
-
-USER_AGENT = "LATTICE-OSINT/0.3 (public-data research prototype)"
-
 
 def _rebuild_alerts(dataset: str, now: datetime) -> list[dict[str, Any]]:
     alerts = build_alerts_from_events(get_event_rows(dataset), now)
@@ -59,11 +54,7 @@ def run_live_ingest() -> dict[str, Any]:
     init_db()
     now = utcnow()
     results: list[dict[str, Any]] = []
-    with httpx.Client(
-        timeout=REQUEST_TIMEOUT_SECONDS,
-        follow_redirects=True,
-        headers={"User-Agent": USER_AGENT},
-    ) as client:
+    with HttpClient() as client:
         for source, fetch in CONNECTORS:
             started = utcnow()
             try:
@@ -153,7 +144,8 @@ def _build_data_gaps(mode: str, runs: list[dict[str, Any]]) -> list[str]:
         )
         gaps.append(
             "Cloudflare Radar, adsb.lol, CelesTrak, Copernicus imagery, and ACLED/UCDP "
-            "are reference-only in v0.2 and are not in the PIR-01 trigger loop."
+            "are reference-only in v0.6 and are not in the PIR-01 trigger loop. "
+            "Outbound polls use the Part 6 guard at a 30-minute baseline."
         )
         return gaps
 

@@ -138,7 +138,7 @@ SOURCE_CATALOG = [
         "role": "Thermal anomaly proxy",
         "status": "wired",
         "auth": "FIRMS_MAP_KEY (free)",
-        "cadence": "15 min",
+        "cadence": "Poll 30 min",
         "license": "NASA open data",
         "url": "https://firms.modaps.eosdis.nasa.gov/",
         "note": (
@@ -154,7 +154,7 @@ SOURCE_CATALOG = [
         "role": "Shallow seismic proxy",
         "status": "wired",
         "auth": "None",
-        "cadence": "Near real-time",
+        "cadence": "Poll 30 min",
         "license": "Public domain (USGS)",
         "url": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php",
         "note": (
@@ -170,7 +170,7 @@ SOURCE_CATALOG = [
         "role": "Open-source narrative velocity",
         "status": "wired",
         "auth": "None (1 request / 5 s courtesy limit)",
-        "cadence": "15 min",
+        "cadence": "Poll 30 min",
         "license": "Open; attribution required",
         "url": "https://api.gdeltproject.org/api/v2/doc/doc",
         "note": (
@@ -186,7 +186,7 @@ SOURCE_CATALOG = [
         "role": "Internet disruption proxy",
         "status": "wired",
         "auth": "None",
-        "cadence": "Minutes",
+        "cadence": "Poll 30 min",
         "license": "Open research data",
         "url": "https://ioda.inetintel.cc.gatech.edu/",
         "note": (
@@ -202,7 +202,7 @@ SOURCE_CATALOG = [
         "role": "Space weather / GNSS filter",
         "status": "wired",
         "auth": "None",
-        "cadence": "1 min",
+        "cadence": "Poll 30 min",
         "license": "NOAA open data",
         "url": "https://www.swpc.noaa.gov/products/planetary-k-index",
         "note": (
@@ -386,5 +386,5 @@ GDELT_QUERY = os.getenv(
     '("Strait of Hormuz" OR "Bandar Abbas" OR "Gulf of Oman") '
     "(tanker OR vessel OR shipping OR drone OR missile OR seizure OR blockade OR insurer)",
 ).strip()
-INGEST_INTERVAL_SECONDS = int(os.getenv("INGEST_INTERVAL_SECONDS", "300"))
+INGEST_INTERVAL_SECONDS = max(1800, int(os.getenv("INGEST_INTERVAL_SECONDS", "1800")))
 REQUEST_TIMEOUT_SECONDS = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "25"))

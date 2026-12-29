@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 
 from ..config import PIR
+from ..http_guard import HttpClient
 from ..models import NormalizedEvent
 from ..normalize import utcnow
 from .base import ConnectorResult
@@ -91,7 +92,7 @@ def normalize_ioda_payload(
     return events
 
 
-def fetch_ioda(client: httpx.Client, now: datetime | None = None) -> ConnectorResult:
+def fetch_ioda(client: HttpClient, now: datetime | None = None) -> ConnectorResult:
     now = now or utcnow()
     since = now - timedelta(hours=PIR["lookback_hours"])
     payloads: dict[str, dict[str, Any]] = {}
@@ -105,7 +106,7 @@ def fetch_ioda(client: httpx.Client, now: datetime | None = None) -> ConnectorRe
             "limit": 20,
         }
         try:
-            response = client.get(IODA_ENDPOINT, params=params)
+            response = client.fetch_with_guard("ioda", IODA_ENDPOINT, params, 1800)
             response.raise_for_status()
             payloads[code] = response.json()
         except (httpx.HTTPError, ValueError) as exc:

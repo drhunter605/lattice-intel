@@ -62,11 +62,13 @@ flowchart LR
 | Part 4 layer | `backend/part4.py` | `/api/part4` payload and shared-spine reuse view. No Part 4 external source is live. |
 | Part 5 config and stubs | `backend/part5_config.py`, `backend/part5_adapters.py` | 23-row Part 5 register, 5 join patterns, guardrail constants, 2026 changes, source stubs, paid/manual exclusions, and the zero-record guard. |
 | Part 5 mosaic | `backend/part5.py`, `backend/part5_seed.py` | Cross-plane join evaluator, orthogonal gate, mundane-cause filter, entity-scope filter, synthetic demo candidates, and shared-spine reuse payload. No Part 5 source is polled. |
+| Part 6 outbound guard | `backend/http_guard.py` | Single `HttpClient.fetch_with_guard(provider, url, params, ttl_s)` wrapper: 30-minute cadence, tuple-keyed TTL + ETag cache, persistent token bucket, Retry-After/backoff, circuit breaker, and fail-closed provider config. |
+| Part 6 config and payload | `backend/part6_config.py`, `backend/part6.py` | 22 provider policies (15 REST, 7 bulk/delta), guardrail descriptions, schema map, and the `/api/part6` status payload merged with SQLite guard state. |
 | Snapshots | `backend/snapshots.py` | Capture supplied text or a public URL, hash bytes with SHA-256, store the BLOB, block non-public hosts and unsafe redirects, cap at 5 MB. |
 | Brief | `backend/brief.py` | Turn an overview into typed sections plus a Markdown rendition. |
 | Scheduler | `backend/scheduler.py` | Separate process. `--once` or an interval loop. |
 | API | `backend/main.py` | Read endpoints, synchronous ingest endpoint, and static frontend hosting. |
-| Frontend | `frontend/` | Leaflet map, layer controls, alert cards, evidence view, brief, Tradecraft view, Hub view, Part 4 view, Part 5 view, method view. |
+| Frontend | `frontend/` | Leaflet map, layer controls, alert cards, evidence view, brief, Tradecraft view, Hub view, Part 4 view, Part 5 view, Part 6 view, method view. |
 
 ## PIR-01
 

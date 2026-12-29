@@ -6,7 +6,7 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 from .config import DB_PATH, SOURCE_BY_ID, source_name
@@ -319,6 +319,53 @@ def init_db() -> None:
                 fetched_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
                 sensitive INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS api_usage_log (
+                provider TEXT NOT NULL,
+                window_start TEXT NOT NULL,
+                req_count INTEGER NOT NULL DEFAULT 0,
+                last_429_at TEXT,
+                circuit_open_until TEXT,
+                PRIMARY KEY (provider, window_start)
+            );
+            CREATE TABLE IF NOT EXISTS ingest_health (
+                provider TEXT PRIMARY KEY,
+                status TEXT NOT NULL DEFAULT 'unknown',
+                last_status_code INTEGER,
+                last_error TEXT NOT NULL DEFAULT '',
+                last_attempt_at TEXT,
+                last_network_at TEXT,
+                last_success_at TEXT,
+                last_429_at TEXT,
+                circuit_open_until TEXT,
+                consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                retries INTEGER NOT NULL DEFAULT 0,
+                cache_hit INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS http_guard_cache (
+                provider TEXT NOT NULL,
+                endpoint TEXT NOT NULL,
+                params_hash TEXT NOT NULL,
+                status_code INTEGER,
+                content_type TEXT NOT NULL DEFAULT '',
+                etag TEXT NOT NULL DEFAULT '',
+                last_modified TEXT NOT NULL DEFAULT '',
+                body BLOB NOT NULL,
+                fetched_at TEXT NOT NULL,
+                checked_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                PRIMARY KEY (provider, endpoint, params_hash)
+            );
+            CREATE TABLE IF NOT EXISTS http_guard_state (
+                provider TEXT NOT NULL,
+                endpoint TEXT NOT NULL,
+                params_hash TEXT NOT NULL,
+                last_attempt_at TEXT,
+                last_status_code INTEGER,
+                last_error TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (provider, endpoint, params_hash)
             );
             """
         )
@@ -1552,6 +1599,387 @@ def cache_stats(now: datetime | None = None) -> dict[str, Any]:
         "sensitive": int(row["sensitive"]),
         "dedupe_note": "Cache keys are HMAC-SHA256 hashes; raw query URLs are not stored.",
     }
+
+
+# ---------------------------------------------------------------------------
+# Part 6: outbound guard state (api_usage_log, ingest_health, guarded cache)
+# ---------------------------------------------------------------------------
+
+def api_usage_acquire(
+    provider: str,
+    requests_per_window: int,
+    window_seconds: int,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Consume one token from the persisted fixed-window bucket for a provider."""
+    now = now or utcnow()
+    window_seconds = max(1, int(window_seconds))
+    bucket_ts = int(now.timestamp() // window_seconds) * window_seconds
+    window_start = datetime.fromtimestamp(bucket_ts, tz=now.tzinfo or timezone.utc)
+    window_key = to_iso(window_start)
+    reset_at = to_iso(window_start + timedelta(seconds=window_seconds))
+    limit = max(0, int(requests_per_window))
+    with closing(_connect()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM api_usage_log WHERE provider = ? AND window_start = ?",
+            (provider, window_key),
+        ).fetchone()
+        if row is None:
+            previous = conn.execute(
+                "SELECT last_429_at, circuit_open_until FROM api_usage_log "
+                "WHERE provider = ? ORDER BY window_start DESC LIMIT 1",
+                (provider,),
+            ).fetchone()
+            conn.execute(
+                "INSERT INTO api_usage_log (provider, window_start, req_count, last_429_at, circuit_open_until) "
+                "VALUES (?, ?, 0, ?, ?)",
+                (
+                    provider,
+                    window_key,
+                    previous["last_429_at"] if previous else None,
+                    previous["circuit_open_until"] if previous else None,
+                ),
+            )
+            current = 0
+            last_429_at = previous["last_429_at"] if previous else None
+            circuit_open_until = previous["circuit_open_until"] if previous else None
+        else:
+            current = int(row["req_count"] or 0)
+            last_429_at = row["last_429_at"]
+            circuit_open_until = row["circuit_open_until"]
+        allowed = current < limit
+        new_count = current + 1 if allowed else current
+        if allowed:
+            conn.execute(
+                "UPDATE api_usage_log SET req_count = ? WHERE provider = ? AND window_start = ?",
+                (new_count, provider, window_key),
+            )
+        conn.commit()
+    return {
+        "provider": provider,
+        "allowed": allowed,
+        "window_start": window_key,
+        "req_count": new_count,
+        "previous_count": current,
+        "requests_per_window": limit,
+        "window_seconds": window_seconds,
+        "reset_at": reset_at,
+        "last_429_at": last_429_at,
+        "circuit_open_until": circuit_open_until,
+    }
+
+
+def api_usage_mark_429(provider: str, when: datetime, window_start: str | None = None) -> None:
+    with closing(_connect()) as conn:
+        if window_start:
+            conn.execute(
+                "UPDATE api_usage_log SET last_429_at = ? WHERE provider = ? AND window_start = ?",
+                (to_iso(when), provider, window_start),
+            )
+        else:
+            conn.execute(
+                "UPDATE api_usage_log SET last_429_at = ? WHERE provider = ? AND window_start = "
+                "(SELECT MAX(window_start) FROM api_usage_log WHERE provider = ?)",
+                (to_iso(when), provider, provider),
+            )
+        conn.commit()
+
+
+def api_usage_set_circuit(provider: str, until: datetime, window_start: str | None = None) -> None:
+    with closing(_connect()) as conn:
+        if window_start:
+            conn.execute(
+                "UPDATE api_usage_log SET circuit_open_until = ? WHERE provider = ? AND window_start = ?",
+                (to_iso(until), provider, window_start),
+            )
+        else:
+            conn.execute(
+                "UPDATE api_usage_log SET circuit_open_until = ? WHERE provider = ? AND window_start = "
+                "(SELECT MAX(window_start) FROM api_usage_log WHERE provider = ?)",
+                (to_iso(until), provider, provider),
+            )
+        conn.commit()
+
+
+def api_usage_clear_circuit(provider: str) -> None:
+    with closing(_connect()) as conn:
+        conn.execute(
+            "UPDATE api_usage_log SET circuit_open_until = NULL "
+            "WHERE provider = ? AND circuit_open_until IS NOT NULL",
+            (provider,),
+        )
+        conn.commit()
+
+
+def api_usage_latest(provider: str) -> dict[str, Any] | None:
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT * FROM api_usage_log WHERE provider = ? ORDER BY window_start DESC LIMIT 1",
+            (provider,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_api_usage(limit: int = 250) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM api_usage_log ORDER BY window_start DESC, provider LIMIT ?",
+            (max(1, min(limit, 1000)),),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_ingest_health(provider: str) -> dict[str, Any] | None:
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT * FROM ingest_health WHERE provider = ?", (provider,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def update_ingest_health(provider: str, now: datetime | None = None, **fields: Any) -> dict[str, Any]:
+    """Merge and persist one provider health row. Only the named fields change."""
+    now = now or utcnow()
+    current = get_ingest_health(provider) or {
+        "provider": provider,
+        "status": "unknown",
+        "last_status_code": None,
+        "last_error": "",
+        "last_attempt_at": None,
+        "last_network_at": None,
+        "last_success_at": None,
+        "last_429_at": None,
+        "circuit_open_until": None,
+        "consecutive_failures": 0,
+        "retries": 0,
+        "cache_hit": 0,
+        "updated_at": to_iso(now),
+    }
+    for key, value in fields.items():
+        if key in {
+            "status", "last_status_code", "last_error", "last_attempt_at",
+            "last_network_at", "last_success_at", "last_429_at",
+            "circuit_open_until", "consecutive_failures", "retries", "cache_hit",
+        }:
+            if isinstance(value, bool):
+                value = int(value)
+            elif isinstance(value, datetime):
+                value = to_iso(value)
+            current[key] = value
+    current["last_error"] = str(current.get("last_error") or "")[:500]
+    current["provider"] = provider
+    current["updated_at"] = to_iso(now)
+    with closing(_connect()) as conn:
+        conn.execute(
+            """
+            INSERT INTO ingest_health (
+                provider, status, last_status_code, last_error, last_attempt_at,
+                last_network_at, last_success_at, last_429_at, circuit_open_until,
+                consecutive_failures, retries, cache_hit, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(provider) DO UPDATE SET
+                status = excluded.status,
+                last_status_code = excluded.last_status_code,
+                last_error = excluded.last_error,
+                last_attempt_at = excluded.last_attempt_at,
+                last_network_at = excluded.last_network_at,
+                last_success_at = excluded.last_success_at,
+                last_429_at = excluded.last_429_at,
+                circuit_open_until = excluded.circuit_open_until,
+                consecutive_failures = excluded.consecutive_failures,
+                retries = excluded.retries,
+                cache_hit = excluded.cache_hit,
+                updated_at = excluded.updated_at
+            """,
+            (
+                provider,
+                current["status"],
+                current["last_status_code"],
+                current["last_error"],
+                current["last_attempt_at"],
+                current["last_network_at"],
+                current["last_success_at"],
+                current["last_429_at"],
+                current["circuit_open_until"],
+                int(current["consecutive_failures"] or 0),
+                int(current["retries"] or 0),
+                int(current["cache_hit"] or 0),
+                current["updated_at"],
+            ),
+        )
+        conn.commit()
+    return current
+
+
+def list_ingest_health() -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM ingest_health ORDER BY provider"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def guard_cache_get(provider: str, endpoint: str, params_hash: str) -> dict[str, Any] | None:
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT * FROM http_guard_cache WHERE provider = ? AND endpoint = ? AND params_hash = ?",
+            (provider, endpoint, params_hash),
+        ).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    item["body"] = bytes(item.get("body") or b"")
+    return item
+
+
+def guard_cache_put(
+    provider: str,
+    endpoint: str,
+    params_hash: str,
+    *,
+    status_code: int,
+    content_type: str,
+    etag: str,
+    last_modified: str,
+    body: bytes,
+    fetched_at: datetime,
+    checked_at: datetime,
+    expires_at: datetime,
+) -> None:
+    with closing(_connect()) as conn:
+        conn.execute(
+            """
+            INSERT INTO http_guard_cache (
+                provider, endpoint, params_hash, status_code, content_type,
+                etag, last_modified, body, fetched_at, checked_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(provider, endpoint, params_hash) DO UPDATE SET
+                status_code = excluded.status_code,
+                content_type = excluded.content_type,
+                etag = excluded.etag,
+                last_modified = excluded.last_modified,
+                body = excluded.body,
+                fetched_at = excluded.fetched_at,
+                checked_at = excluded.checked_at,
+                expires_at = excluded.expires_at
+            """,
+            (
+                provider,
+                endpoint,
+                params_hash,
+                status_code,
+                content_type,
+                etag,
+                last_modified,
+                sqlite3.Binary(body),
+                to_iso(fetched_at),
+                to_iso(checked_at),
+                to_iso(expires_at),
+            ),
+        )
+        conn.commit()
+
+
+def guard_cache_touch(
+    provider: str,
+    endpoint: str,
+    params_hash: str,
+    *,
+    checked_at: datetime,
+    expires_at: datetime,
+    etag: str | None = None,
+    last_modified: str | None = None,
+) -> None:
+    with closing(_connect()) as conn:
+        conn.execute(
+            """
+            UPDATE http_guard_cache SET
+                checked_at = ?, expires_at = ?,
+                etag = COALESCE(?, etag),
+                last_modified = COALESCE(?, last_modified)
+            WHERE provider = ? AND endpoint = ? AND params_hash = ?
+            """,
+            (
+                to_iso(checked_at),
+                to_iso(expires_at),
+                etag,
+                last_modified,
+                provider,
+                endpoint,
+                params_hash,
+            ),
+        )
+        conn.commit()
+
+
+def guard_cache_stats(now: datetime | None = None) -> dict[str, Any]:
+    now = now or utcnow()
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS entries, COALESCE(SUM(LENGTH(body)), 0) AS bytes, "
+            "COALESCE(SUM(CASE WHEN expires_at > ? THEN 1 ELSE 0 END), 0) AS fresh "
+            "FROM http_guard_cache",
+            (to_iso(now),),
+        ).fetchone()
+        by_provider = conn.execute(
+            "SELECT provider, COUNT(*) AS entries, COALESCE(SUM(LENGTH(body)), 0) AS bytes "
+            "FROM http_guard_cache GROUP BY provider"
+        ).fetchall()
+    return {
+        "entries": int(row["entries"]),
+        "bytes": int(row["bytes"]),
+        "fresh": int(row["fresh"]),
+        "stale": int(row["entries"]) - int(row["fresh"]),
+        "by_provider": {
+            item["provider"]: {"entries": int(item["entries"]), "bytes": int(item["bytes"])}
+            for item in by_provider
+        },
+    }
+
+
+def guard_state_get(provider: str, endpoint: str, params_hash: str) -> dict[str, Any] | None:
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT * FROM http_guard_state WHERE provider = ? AND endpoint = ? AND params_hash = ?",
+            (provider, endpoint, params_hash),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def guard_state_mark(
+    provider: str,
+    endpoint: str,
+    params_hash: str,
+    *,
+    attempted_at: datetime,
+    status_code: int | None = None,
+    error: str = "",
+) -> None:
+    with closing(_connect()) as conn:
+        conn.execute(
+            """
+            INSERT INTO http_guard_state (
+                provider, endpoint, params_hash, last_attempt_at,
+                last_status_code, last_error, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(provider, endpoint, params_hash) DO UPDATE SET
+                last_attempt_at = excluded.last_attempt_at,
+                last_status_code = excluded.last_status_code,
+                last_error = excluded.last_error,
+                updated_at = excluded.updated_at
+            """,
+            (
+                provider,
+                endpoint,
+                params_hash,
+                to_iso(attempted_at),
+                status_code,
+                error[:500],
+                to_iso(attempted_at),
+            ),
+        )
+        conn.commit()
 
 
 def prune_snapshots(dataset: str, keep_days: int, now: datetime | None = None) -> int:

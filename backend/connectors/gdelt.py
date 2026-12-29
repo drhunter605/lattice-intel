@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import httpx
-
 from ..config import GDELT_QUERY, PIR
+from ..http_guard import HttpClient
 from ..models import NormalizedEvent
 from ..normalize import utcnow
 from .base import ConnectorResult
@@ -80,7 +78,7 @@ def normalize_gdelt_articles(
     return events
 
 
-def fetch_gdelt(client: httpx.Client, now: datetime | None = None) -> ConnectorResult:
+def fetch_gdelt(client: HttpClient, now: datetime | None = None) -> ConnectorResult:
     now = now or utcnow()
     params = {
         "query": GDELT_QUERY,
@@ -90,15 +88,8 @@ def fetch_gdelt(client: httpx.Client, now: datetime | None = None) -> ConnectorR
         "timespan": f"{PIR['lookback_hours']}h",
         "sort": "hybridrel",
     }
-    response = None
-    for attempt in range(2):
-        response = client.get(GDELT_ENDPOINT, params=params)
-        if response.status_code == 429 and attempt == 0:
-            # GDELT asks clients to keep to one request every five seconds.
-            time.sleep(6)
-            continue
-        break
-    assert response is not None
+    # Retry-After, backoff, token bucket and circuit breaker live in the guard.
+    response = client.fetch_with_guard("gdelt_doc", GDELT_ENDPOINT, params, 1800)
     if response.status_code == 429:
         return ConnectorResult(
             status="error",

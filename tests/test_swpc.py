@@ -20,6 +20,12 @@ class FakeClient:
     def __init__(self, response):
         self.response = response
         self.urls = []
+        self.calls = []
+
+    def fetch_with_guard(self, provider, url, params=None, ttl_s=None, **kwargs):
+        self.urls.append(url)
+        self.calls.append((provider, params, ttl_s))
+        return self.response
 
     def get(self, url):
         self.urls.append(url)

@@ -35,6 +35,10 @@
     part5Mode: null,
     part5Loading: false,
     part5Error: null,
+    part6: null,
+    part6Mode: null,
+    part6Loading: false,
+    part6Error: null,
     layers: { alerts: true, thermal: true, seismic: true, news: true, outage: true, aoi: true, places: true },
     layerPanelOpen: false,
     toastTimer: null,
@@ -1698,6 +1702,195 @@
     }
   }
 
+  function p6Tone(status) {
+    if (['ok', 'not_modified'].includes(status)) return 'acid';
+    if (['circuit_open', 'rate_limited_local', 'blocked_missing_config'].includes(status)) return 'amber';
+    return 'idle';
+  }
+
+  function p6When(value) {
+    if (!value) return '—';
+    return fmtDayTime(value);
+  }
+
+  function part6HeroHtml(p) {
+    const s = p.summary || {};
+    const stats = [
+      [s.providers, 'Provider policies'],
+      [s.active_rest_providers, 'REST at 30 min'],
+      [s.bulk_delta_providers, 'Bulk / delta'],
+      [s.missing_rate_limit_configs, 'Missing configs'],
+      [s.circuit_open_now, 'Circuits open'],
+    ];
+    return `<header class="hub-hero">
+      <div class="hub-hero-main">
+        <span class="eyebrow">PART 6 / RATE LIMITING &amp; 30-MINUTE CADENCE / ${p.mode === 'demo' ? 'DEMO VIEW' : 'LIVE LOCAL STATE'}</span>
+        <h1>Thirty minutes. <em>Never faster.</em></h1>
+        <p>Every active REST poll runs through one guarded HTTP client at a 30-minute baseline. The guard adds a tuple-keyed TTL + ETag cache, a persistent per-provider token bucket, Retry-After and exponential backoff, and a 30-minute circuit breaker. Bulk and delta feeds run daily or weekly. Missing rate-limit config fails closed before any network call.</p>
+      </div>
+      <div class="hub-hero-stats">${stats.map(([value, label]) => `<div class="hub-stat"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join('')}</div>
+    </header>`;
+  }
+
+  function part6GuardrailsHtml(p) {
+    const rows = p.guardrails || [];
+    const body = rows.map((row, index) => `<article class="p6-guard">
+      <div class="p4-item-head"><div><span class="hub-domain">GUARD ${pad2(index + 1)}</span><h3>${esc(row.title)}</h3></div>${hubChip('ENFORCED', 'acid')}</div>
+      <p>${esc(row.rule)}</p>
+      <div class="p5-keyrow">${(row.fields || []).map((field) => `<span class="p5-key">${esc(field)}</span>`).join('')}</div>
+    </article>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">CORE OUTBOUND GUARDS / APPLY TO EVERY ADAPTER</span><h2>Seven controls before a request leaves</h2></div>${hubChip(`${rows.length} GUARDS`, 'acid')}</div>
+      <p class="hub-note">All outbound calls share one <code>HttpClient.fetch_with_guard(provider, url, params, ttl_s)</code>. Connector files contain no raw HTTP get or fetch calls.</p>
+      <div class="p6-guards">${body}</div>
+    </article>`;
+  }
+
+  function part6CadenceHtml(p) {
+    const c = p.cadence || {};
+    const s = p.summary || {};
+    const rows = [
+      ['REST baseline', `${esc(c.baseline_seconds ?? 1800)} s (${esc(c.baseline_label || '30 minutes')})`],
+      ['Scheduler floor', `${esc(c.scheduler_floor_seconds ?? 1800)} s`],
+      ['Scheduler default', `${esc(c.scheduler_default_seconds ?? 0)} s`],
+      ['Scheduler effective', `${esc(c.scheduler_effective_seconds ?? 0)} s`],
+      ['Bulk / delta daily', `${esc(c.bulk_daily_seconds ?? 86400)} s`],
+      ['Retry base', `${esc(s.retry_base_seconds ?? 2)} s`],
+      ['Max retries', esc(s.max_retries ?? 5)],
+      ['Circuit cooldown', `${esc(s.circuit_cooldown_seconds ?? 1800)} s`],
+    ];
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">CADENCE &amp; RETRY BASELINE</span><h2>30 minutes, not 5</h2></div>${hubChip('FAIL CLOSED', p.summary?.fail_closed ? 'acid' : 'amber')}</div>
+      <p class="hub-note">${esc(c.rest_rule || '')} ${esc(c.bulk_rule || '')}</p>
+      <div class="p6-kv">${rows.map(([label, value]) => `<div><span>${esc(label)}</span><b>${value}</b></div>`).join('')}</div>
+    </article>`;
+  }
+
+  function part6RulesHtml(p) {
+    const rules = p.provider_rules || {};
+    const active = rules.active_rest || [];
+    const bulk = rules.bulk_delta || [];
+    const line = (row) => `<div class="p6-rule"><div><strong>${esc(row.name)}</strong><span>${esc(row.provider)}</span></div><b>${esc(row.interval_seconds)} s</b></div>`;
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">MODIFIED PROVIDER RULES / PARTS 1-5</span><h2>What runs at 30 minutes</h2></div>${hubChip(`${active.length} REST · ${bulk.length} BULK`, 'idle')}</div>
+      <div class="p6-rule-cols">
+        <div><span class="eyebrow">ACTIVE REST / 30 MIN</span>${active.map(line).join('')}</div>
+        <div><span class="eyebrow">BULK / DELTA / DAILY</span>${bulk.map(line).join('')}</div>
+      </div>
+    </article>`;
+  }
+
+  function part6ProvidersHtml(p) {
+    const providers = p.providers || [];
+    const rows = providers.map((row) => {
+      const health = row.health || {};
+      const usage = row.usage || {};
+      const status = health.status || 'not run';
+      return `<tr>
+        <td><strong>${esc(row.name)}</strong><span class="p6-sub">${esc(row.provider)} · ${esc(row.rule_group)}</span></td>
+        <td>${hubChip(row.mode === 'bulk_delta' ? 'BULK / DELTA' : 'REST', row.mode === 'bulk_delta' ? 'amber' : 'acid')}</td>
+        <td>${esc(row.cadence_label)}<span class="p6-sub">${esc(row.interval_seconds)} s</span></td>
+        <td>${esc(row.requests_per_window)} / ${esc(row.window_seconds)} s</td>
+        <td>${esc(row.default_ttl_seconds)} s</td>
+        <td>${hubChip(status, p6Tone(status))}<span class="p6-sub">${esc(usage.req_count ?? 0)} req in window</span></td>
+        <td>${esc(row.cache_entries ?? 0)} cached</td>
+        <td>${row.valid ? 'valid' : 'INVALID'}</td>
+      </tr>`;
+    }).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">PROVIDER RATE-LIMIT REGISTRY</span><h2>${esc(providers.length)} policies, ${esc(p.summary?.rate_limit_configs_valid ?? 0)} valid</h2></div>${hubChip(`${p.summary?.missing_rate_limit_configs ?? 0} MISSING`, p.summary?.missing_rate_limit_configs ? 'amber' : 'acid')}</div>
+      <p class="hub-note">Each row is a fail-closed contract. Missing or invalid rate-limit fields refuse the poll before any network call. <strong>Requests per window</strong> caps bursts, including retries; cadence caps how often the same endpoint and parameters can be polled.</p>
+      <div class="hub-scroll"><table class="hub-table p6-table"><thead><tr><th>Provider</th><th>Mode</th><th>Cadence</th><th>Bucket</th><th>TTL</th><th>Health</th><th>Cache</th><th>Config</th></tr></thead><tbody>${rows}</tbody></table></div>
+    </article>`;
+  }
+
+  function part6UsageHtml(p) {
+    const rows = p.usage_log || [];
+    const body = rows.map((row) => `<tr><td><strong>${esc(row.provider)}</strong></td><td>${esc(p6When(row.window_start))}</td><td>${esc(row.req_count)}</td><td>${esc(p6When(row.last_429_at))}</td><td>${esc(p6When(row.circuit_open_until))}</td></tr>`).join('');
+    return `<article class="hub-card hub-span-7">
+      <div class="hub-card-head"><div><span class="eyebrow">PERSISTED TOKEN BUCKET / api_usage_log</span><h2>Counters survive restarts</h2></div>${hubChip(`${rows.length} WINDOWS`, 'idle')}</div>
+      <p class="hub-note">Columns: provider, window_start, req_count, last_429_at, circuit_open_until. Fixed-window counters live in SQLite.</p>
+      ${rows.length ? `<div class="hub-scroll"><table class="hub-table"><thead><tr><th>Provider</th><th>Window start</th><th>Requests</th><th>Last 429</th><th>Circuit open until</th></tr></thead><tbody>${body}</tbody></table></div>` : '<div class="hub-empty-inline">No usage rows yet. A poll consumes one token per network attempt, including retries.</div>'}
+    </article>`;
+  }
+
+  function part6HealthHtml(p) {
+    const rows = p.health || [];
+    const body = rows.map((row) => `<tr><td><strong>${esc(row.provider)}</strong></td><td>${hubChip(row.status, p6Tone(row.status))}</td><td>${esc(row.last_status_code ?? '—')}</td><td>${esc(row.consecutive_failures ?? 0)}</td><td>${esc(row.retries ?? 0)}</td><td>${esc(p6When(row.last_network_at))}</td></tr>`).join('');
+    return `<article class="hub-card hub-span-5">
+      <div class="hub-card-head"><div><span class="eyebrow">PROVIDER HEALTH / ingest_health</span><h2>Circuit state</h2></div>${hubChip(`${rows.length} ROWS`, 'idle')}</div>
+      <p class="hub-note">A failed retry loop opens that provider's circuit for 30 minutes. Other providers keep running.</p>
+      ${rows.length ? `<div class="hub-scroll"><table class="hub-table"><thead><tr><th>Provider</th><th>Status</th><th>Code</th><th>Fails</th><th>Retries</th><th>Last network</th></tr></thead><tbody>${body}</tbody></table></div>` : '<div class="hub-empty-inline">No provider health rows yet. Health is logged on network attempts and circuit changes.</div>'}
+    </article>`;
+  }
+
+  function part6CacheHtml(p) {
+    const cache = p.cache || {};
+    const byProvider = Object.entries(cache.by_provider || {});
+    const schema = p.schema || {};
+    return `<article class="hub-card hub-span-5">
+      <div class="hub-card-head"><div><span class="eyebrow">LOCAL CACHE / TUPLE KEY + TTL + ETAG</span><h2>${esc(cache.entries ?? 0)} cached responses</h2></div>${hubChip(`${cache.fresh ?? 0} FRESH`, cache.entries ? 'acid' : 'idle')}</div>
+      <p class="hub-note">Keyed by (provider, endpoint, params_hash). Re-checks send If-None-Match and If-Modified-Since; HTTP 304 reuses stored bytes.</p>
+      <div class="p6-kv">
+        <div><span>Entries</span><b>${esc(cache.entries ?? 0)}</b></div>
+        <div><span>Fresh / stale</span><b>${esc(cache.fresh ?? 0)} / ${esc(cache.stale ?? 0)}</b></div>
+        <div><span>Stored bytes</span><b>${esc(cache.bytes ?? 0)}</b></div>
+        <div><span>Providers cached</span><b>${esc(byProvider.length)}</b></div>
+      </div>
+    </article>
+    <article class="hub-card hub-span-7">
+      <div class="hub-card-head"><div><span class="eyebrow">GUARD SCHEMA / REQUIRED TABLES</span><h2>Fail closed by construction</h2></div>${hubChip('SQLITE', 'idle')}</div>
+      <p class="hub-note">api_usage_log has exactly the required columns. ingest_health records status and circuit cooldown. http_guard_cache and http_guard_state persist responses and last attempts.</p>
+      <div class="p6-schema">${Object.entries(schema).map(([table, columns]) => `<div><strong>${esc(table)}</strong><span>${esc((columns || []).join(', '))}</span></div>`).join('')}</div>
+    </article>`;
+  }
+
+  function renderPart6() {
+    const host = $('#part6-inner');
+    if (!host) return;
+    const p = state.part6 && state.part6.mode === state.mode ? state.part6 : null;
+    if (!p) {
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 6 / RATE LIMITING &amp; 30-MINUTE CADENCE</span><h2>${state.part6Error ? 'Part 6 request failed.' : 'Loading Part 6…'}</h2><p>${esc(state.part6Error || 'Reading provider policies, token buckets, cache state, and circuit health.')}</p>${state.part6Error ? `<button type="button" class="hub-btn" data-part6-retry>Retry</button> <button type="button" class="hub-btn" data-part6-demo>Open Demo</button>` : ''}</article>`;
+      return;
+    }
+    host.innerHTML = `${part6HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
+      ${part6GuardrailsHtml(p)}
+      ${part6CadenceHtml(p)}
+      ${part6RulesHtml(p)}
+      ${part6ProvidersHtml(p)}
+      ${part6UsageHtml(p)}
+      ${part6HealthHtml(p)}
+      ${part6CacheHtml(p)}
+    </div>`;
+  }
+
+  async function loadPart6(force = false) {
+    const mode = state.mode;
+    if (!force && state.part6 && state.part6Mode === mode) {
+      if (state.view === 'part6') renderPart6();
+      return;
+    }
+    state.part6Loading = true;
+    state.part6Error = null;
+    state.part6Mode = mode;
+    if (state.view === 'part6') renderPart6();
+    try {
+      const doc = await fetchJSON(`/api/part6?mode=${mode}`);
+      if (state.mode !== mode) return;
+      state.part6 = doc;
+      state.part6Mode = mode;
+    } catch (error) {
+      if (state.mode !== mode) return;
+      state.part6Error = error.message || 'Request failed';
+      state.part6 = null;
+    } finally {
+      if (state.mode === mode) {
+        state.part6Loading = false;
+        if (state.view === 'part6') renderPart6();
+      }
+    }
+  }
+
   function renderHub() {
     const host = $('#hub-inner');
     if (!host) return;
@@ -1816,9 +2009,9 @@
 
     host.innerHTML = `
       <header class="method-hero">
-        <span class="eyebrow">METHOD &amp; SOURCES / V0.5</span>
+        <span class="eyebrow">METHOD &amp; SOURCES / V0.6</span>
         <h1>One PIR. One schema. <em>Two tiers.</em></h1>
-        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter. The Part 3 Hub adds vertical source stubs, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, and ops plumbing. Part 4 adds free-source and OSS platform slots (MISP, OpenCTI, OpenAleph, GEM, Climate TRACE) plus the 2026 ADS-B and patent overrides on the same spine; every Part 4 external slot is a stub. Part 5 adds a free mosaic triangulation layer with 23 source slots, 5 cross-plane join patterns, orthogonal/mundane/entity-scope guardrails, and 3 paid or manual-only sources excluded from automated polling; no Part 5 source is polled.</p>
+        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter. The Part 3 Hub adds vertical source stubs, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, and ops plumbing. Part 4 adds free-source and OSS platform slots (MISP, OpenCTI, OpenAleph, GEM, Climate TRACE) plus the 2026 ADS-B and patent overrides on the same spine; every Part 4 external slot is a stub. Part 5 adds a free mosaic triangulation layer with 23 source slots, 5 cross-plane join patterns, orthogonal/mundane/entity-scope guardrails, and 3 paid or manual-only sources excluded from automated polling; no Part 5 source is polled. Part 6 wraps every outbound request in one guarded HTTP client: a 30-minute REST cadence, tuple-keyed TTL + ETag cache, persistent token bucket, Retry-After and exponential backoff, a 30-minute circuit breaker, a daily bulk/delta lane, and fail-closed rate-limit config.</p>
       </header>
       <div class="method-grid">
         <article class="method-card full">
@@ -1826,7 +2019,7 @@
           <h2>How a raw feed becomes a cue</h2>
           <p>Every connector returns the same event schema. Nothing reaches the map until it has a source, observed time, freshness, confidence tier, and URL. Static reference geometry is drawn separately from telemetry.</p>
           <div class="flow-steps">
-            <div class="flow-step"><b>01 / INGEST</b><strong>Poll on a schedule</strong><span>FIRMS, USGS, GDELT, IODA, and NOAA SWPC Kp are polled by a backend job, never by the browser. Kp feeds a filter, not an event.</span></div>
+            <div class="flow-step"><b>01 / INGEST</b><strong>Poll on a 30-minute schedule</strong><span>FIRMS, USGS, GDELT, IODA, and NOAA SWPC Kp are polled by a backend job through the Part 6 guard, never by the browser. Kp feeds a filter, not an event.</span></div>
             <div class="flow-step"><b>02 / NORMALIZE</b><strong>One event schema</strong><span>Each item carries source, observed_at, freshness_seconds, confidence_tier, url, and optional point geometry.</span></div>
             <div class="flow-step"><b>03 / SCORE</b><strong>Cluster and corroborate</strong><span>Point signals cluster inside ${esc(pir.radius_km)} km / ${esc(pir.window_hours)} h. AOI-scoped feeds attach by time only.</span></div>
             <div class="flow-step"><b>04 / BRIEF</b><strong>Render, do not decide</strong><span>Multi-source alerts render by default; raw layers and the daily Markdown/HTML brief are generated from storage.</span></div>
@@ -2079,6 +2272,7 @@
     if (state.view === 'hub' && state.hub && state.hub.mode === state.mode) renderHub();
     if (state.view === 'part4' && state.part4 && state.part4.mode === state.mode) renderPart4();
     if (state.view === 'part5' && state.part5 && state.part5.mode === state.mode) renderPart5();
+    if (state.view === 'part6' && state.part6 && state.part6.mode === state.mode) renderPart6();
   }
 
   function applyOverview(data, keepSelection = false) {
@@ -2167,6 +2361,9 @@
     state.part5 = null;
     state.part5Mode = null;
     state.part5Error = null;
+    state.part6 = null;
+    state.part6Mode = null;
+    state.part6Error = null;
     setLayerPanel(false);
     closeDetailRail();
     updateModeUI();
@@ -2177,6 +2374,7 @@
       if (state.view === 'hub') await loadHub(true);
       if (state.view === 'part4') await loadPart4(true);
       if (state.view === 'part5') await loadPart5(true);
+      if (state.view === 'part6') await loadPart6(true);
     } catch (error) {
       state.mode = previous;
       state.selectedId = null;
@@ -2187,6 +2385,7 @@
       if (state.view === 'hub') loadHub(true);
       if (state.view === 'part4') loadPart4(true);
       if (state.view === 'part5') loadPart5(true);
+      if (state.view === 'part6') loadPart6(true);
     }
   }
 
@@ -2213,6 +2412,9 @@
     state.part5 = null;
     state.part5Mode = null;
     state.part5Error = null;
+    state.part6 = null;
+    state.part6Mode = null;
+    state.part6Error = null;
     state.mode = 'live';
     setLayerPanel(false);
     closeDetailRail();
@@ -2236,6 +2438,7 @@
       if (state.view === 'hub') loadHub(true);
       if (state.view === 'part4') loadPart4(true);
       if (state.view === 'part5') loadPart5(true);
+      if (state.view === 'part6') loadPart6(true);
     } catch (error) {
       state.mode = previousMode;
       state.selectedId = null;
@@ -2246,6 +2449,7 @@
       if (state.view === 'hub') loadHub(true);
       if (state.view === 'part4') loadPart4(true);
       if (state.view === 'part5') loadPart5(true);
+      if (state.view === 'part6') loadPart6(true);
     } finally {
       state.collectRunning = false;
       workspace.classList.remove('is-busy');
@@ -2254,7 +2458,7 @@
   }
 
   function setView(view) {
-    if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'part5', 'method'].includes(view)) return;
+    if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'part5', 'part6', 'method'].includes(view)) return;
     state.view = view;
     $$('.view').forEach((section) => section.classList.toggle('is-active', section.id === `view-${view}`));
     $$('.nav-item').forEach((button) => {
@@ -2283,6 +2487,10 @@
       closeDetailRail();
       if (state.part5 && state.part5.mode === state.mode) renderPart5();
       loadPart5();
+    } else if (view === 'part6') {
+      closeDetailRail();
+      if (state.part6 && state.part6.mode === state.mode) renderPart6();
+      loadPart6();
     } else if (view === 'method') {
       renderMethod();
     } else if (view === 'cop' && map) {
@@ -2378,6 +2586,13 @@
       if (demo) setMode('demo');
     });
 
+    $('#part6-inner')?.addEventListener('click', (event) => {
+      const retry = event.target.closest('[data-part6-retry]');
+      if (retry) { loadPart6(true); return; }
+      const demo = event.target.closest('[data-part6-demo]');
+      if (demo) setMode('demo');
+    });
+
     $('#layers-btn')?.addEventListener('click', () => setLayerPanel(!state.layerPanelOpen));
     $('#layer-panel')?.addEventListener('click', (event) => {
       if (event.target.closest('[data-action="close-layers"]')) setLayerPanel(false);
@@ -2431,6 +2646,7 @@
       if (state.view === 'hub') await loadHub();
       if (state.view === 'part4') await loadPart4();
       if (state.view === 'part5') await loadPart5();
+      if (state.view === 'part6') await loadPart6();
     } catch (error) {
       renderFatal(error);
       showToast(`Could not load overview: ${error.message}`, 'error', 8000);

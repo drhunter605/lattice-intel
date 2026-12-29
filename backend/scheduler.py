@@ -16,6 +16,7 @@ import time
 from .config import INGEST_INTERVAL_SECONDS
 from .ingest import run_live_ingest
 from .normalize import to_iso, utcnow
+from .part6_config import MIN_POLL_INTERVAL_SECONDS
 
 logging.basicConfig(
     level=logging.INFO,
@@ -46,14 +47,20 @@ async def run_once() -> dict:
     return summary
 
 
+def effective_interval(interval: int) -> int:
+    """Part 6 floor: active REST polling never runs faster than 30 minutes."""
+    return max(MIN_POLL_INTERVAL_SECONDS, int(interval))
+
+
 async def loop(interval: int) -> None:
-    log.info("scheduler started at %s; interval=%ss", to_iso(utcnow()), interval)
+    interval = effective_interval(interval)
+    log.info("scheduler started at %s; interval=%ss (30-minute baseline)", to_iso(utcnow()), interval)
     while True:
         try:
             await run_once()
         except Exception:
             log.exception("scheduled ingest failed; will retry next interval")
-        await asyncio.sleep(max(30, interval))
+        await asyncio.sleep(interval)
 
 
 def main() -> None:
@@ -63,7 +70,7 @@ def main() -> None:
         "--interval",
         type=int,
         default=INGEST_INTERVAL_SECONDS,
-        help="seconds between collection cycles",
+        help="seconds between collection cycles (floored to 1800 by Part 6)",
     )
     args = parser.parse_args()
     if args.once:
