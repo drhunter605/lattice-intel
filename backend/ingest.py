@@ -52,6 +52,12 @@ from .db import (
 from .normalize import from_iso, to_iso, utcnow
 from .ops import record_connector_ops
 from .part7 import log_connector_proxy_observations, run_part7_analysis
+from .regions import (
+    GLOBAL_WATCH_REGION_ID,
+    PRIMARY_REGION_ID,
+    REGION_BY_ID,
+    region_id_for_point,
+)
 from .part8 import log_connector_radar_observations, run_part8_analysis
 from .part9 import log_connector_context_observations, run_part9_analysis
 from .scoring import build_alerts_from_events
@@ -262,6 +268,17 @@ def _build_data_gaps(mode: str, runs: list[dict[str, Any]]) -> list[str]:
     return gaps
 
 
+def _with_region_id(alert: dict[str, Any]) -> dict[str, Any]:
+    """Attach a region id, including for old stored alerts without one."""
+    lat, lon = alert.get("lat"), alert.get("lon")
+    if lat is not None and lon is not None:
+        alert["region_id"] = region_id_for_point(lat, lon) or GLOBAL_WATCH_REGION_ID
+    else:
+        stored = alert.get("region_id")
+        alert["region_id"] = stored if stored in REGION_BY_ID else PRIMARY_REGION_ID
+    return alert
+
+
 def get_overview(mode: str = "demo") -> dict[str, Any]:
     if mode not in {"demo", "live"}:
         raise ValueError("mode must be 'demo' or 'live'")
@@ -270,7 +287,7 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
         seed_demo_if_needed()
     now = utcnow()
     events = list_events(mode, since_hours=PIR["lookback_hours"], now=now, limit=500)
-    alerts = load_alerts(mode, now)
+    alerts = [_with_region_id(alert) for alert in load_alerts(mode, now)]
     # Keep the view inside the PIR lookback even if an old alert row survived.
     alerts = [
         alert

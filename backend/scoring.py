@@ -38,6 +38,12 @@ from .normalize import (
     to_iso,
     utcnow,
 )
+from .regions import (
+    GLOBAL_WATCH_REGION_ID,
+    PRIMARY_REGION_ID,
+    REGION_BY_ID,
+    region_id_for_point,
+)
 
 CONTEXT_CATEGORIES = {"news", "outage"}
 TITLE_NOUNS = {
@@ -74,6 +80,18 @@ def _category_weight(category: str, aoi: dict[str, Any]) -> int:
     if category == "seismic" and aoi.get("tectonic_zone"):
         return TECTONIC_SEISMIC_WEIGHT
     return SCORE_WEIGHTS.get(category, SCORE_WEIGHTS["other"])
+
+
+def _aoi_region_id(aoi: dict[str, Any]) -> str:
+    for candidate in (aoi.get("region_id"), aoi.get("id")):
+        if not isinstance(candidate, str) or not candidate:
+            continue
+        if candidate in REGION_BY_ID:
+            return candidate
+        for region_id, region in REGION_BY_ID.items():
+            if region.get("pir_id") and region.get("pir_id") == candidate:
+                return region_id
+    return PRIMARY_REGION_ID
 
 
 def _event_from_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -330,6 +348,7 @@ def _make_alert(
         "summary": summary,
         "lat": lat,
         "lon": lon,
+        "region_id": region_id_for_point(lat, lon) or GLOBAL_WATCH_REGION_ID,
         "location_name": location_name,
         "primary_category": primary_category,
         "categories": categories,
@@ -429,6 +448,7 @@ def _make_context_alert(
         "summary": summary,
         "lat": None,
         "lon": None,
+        "region_id": _aoi_region_id(aoi),
         "location_name": f"{label} · AOI-scoped",
         "primary_category": category,
         "categories": [category],

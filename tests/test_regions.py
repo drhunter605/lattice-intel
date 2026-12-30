@@ -9,6 +9,7 @@ import pytest
 from backend.config import PIR, SCORE_WEIGHTS, TECTONIC_SEISMIC_WEIGHT
 from backend.regions import (
     DEFAULT_CATEGORY_WEIGHTS,
+    GLOBAL_WATCH_REGION_ID,
     KNOWN_FEEDS,
     PRIMARY_REGION_ID,
     REGIONS,
@@ -16,7 +17,9 @@ from backend.regions import (
     bbox_contains_polygon,
     get_region,
     point_in_bbox,
+    point_in_polygon,
     region_as_legacy_pir,
+    region_id_for_point,
     validate_region,
     validate_region_errors,
 )
@@ -207,3 +210,16 @@ def test_hormuz_keeps_the_legacy_pir_01_contract():
     assert TECTONIC_SEISMIC_WEIGHT == 8
     assert region_as_legacy_pir(pack)["id"] == "PIR-01"
     assert get_region("hormuz")["id"] == "hormuz"
+
+
+def test_region_id_for_point_matches_packs_and_leaves_unmatched_open():
+    assert GLOBAL_WATCH_REGION_ID == "global_watch"
+    hormuz = get_region("hormuz")
+    us_pack = get_region("us_calibration")
+    assert point_in_polygon(hormuz["center"]["lat"], hormuz["center"]["lon"], hormuz["polygon"])
+    assert region_id_for_point(hormuz["center"]["lat"], hormuz["center"]["lon"]) == "hormuz"
+    assert region_id_for_point(us_pack["center"]["lat"], us_pack["center"]["lon"]) == "us_calibration"
+    # A point outside every enabled pack has no geometric match.
+    assert region_id_for_point(0.0, 0.0) is None
+    assert region_id_for_point(None, None) is None
+    assert region_id_for_point("bad", 10.0) is None

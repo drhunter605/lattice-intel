@@ -15,6 +15,7 @@ from copy import deepcopy
 from typing import Any
 
 PRIMARY_REGION_ID = "hormuz"
+GLOBAL_WATCH_REGION_ID = "global_watch"
 
 DEFAULT_LOOKBACK_HOURS = 24
 DEFAULT_WINDOW_HOURS = 6
@@ -712,6 +713,51 @@ def point_in_bbox(lat: float, lon: float, bbox: dict[str, Any]) -> bool:
         float(bbox["south"]) <= float(lat) <= float(bbox["north"])
         and float(bbox["west"]) <= float(lon) <= float(bbox["east"])
     )
+
+
+def point_in_polygon(lat: float, lon: float, polygon: list[Any]) -> bool:
+    """Ray-casting point-in-polygon test for [lat, lon] vertices."""
+    if len(polygon) < 3:
+        return False
+    inside = False
+    j = len(polygon) - 1
+    for i in range(len(polygon)):
+        yi, xi = float(polygon[i][0]), float(polygon[i][1])
+        yj, xj = float(polygon[j][0]), float(polygon[j][1])
+        crosses = ((yi > lat) != (yj > lat)) and (
+            lon < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi
+        )
+        if crosses:
+            inside = not inside
+        j = i
+    return inside
+
+
+def region_id_for_point(lat: float | None, lon: float | None) -> str | None:
+    """Match a point to a non-global region pack by polygon, then bbox."""
+    if lat is None or lon is None:
+        return None
+    try:
+        y, x = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return None
+    if not (-90.0 <= y <= 90.0 and -180.0 <= x <= 180.0):
+        return None
+    geometric = [
+        region
+        for region in REGIONS
+        if region.get("enabled", True)
+        and region.get("kind") != "global_watch"
+        and region.get("polygon")
+    ]
+    for region in geometric:
+        if point_in_polygon(y, x, region["polygon"]):
+            return str(region["id"])
+    for region in geometric:
+        bbox = region.get("bbox")
+        if isinstance(bbox, dict) and point_in_bbox(y, x, bbox):
+            return str(region["id"])
+    return None
 
 
 def bbox_contains_polygon(bbox: dict[str, Any], polygon: list[Any]) -> bool:

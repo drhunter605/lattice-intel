@@ -36,6 +36,8 @@ def test_demo_overview_has_one_multi_source_alert_and_required_fields(client):
     alert = data["alerts"][0]
     assert alert["tier"] == "multi-source"
     assert alert["score"] == 93
+    assert alert["region_id"] == "hormuz"
+    assert all(item["region_id"] == "hormuz" for item in data["alerts"] + data["signals"])
     assert len(alert["events"]) == 5
     assert alert["source_names"] == [
         "NASA FIRMS",
@@ -50,6 +52,19 @@ def test_demo_overview_has_one_multi_source_alert_and_required_fields(client):
         assert event["confidence_tier"] == "unconfirmed"
     assert any("Synthetic demo dataset" in gap for gap in data["data_gaps"])
     assert all(alert["tier"] == "unconfirmed" for alert in data["signals"])
+
+
+def test_overview_backfills_region_id_for_old_alert_rows(client, isolated_db):
+    first = client.get("/api/overview?mode=demo").json()
+    assert first["alerts"][0]["region_id"] == "hormuz"
+    conn = isolated_db._connect()
+    try:
+        conn.execute("UPDATE alerts SET region_id = '' WHERE dataset = 'demo'")
+        conn.commit()
+    finally:
+        conn.close()
+    second = client.get("/api/overview?mode=demo").json()
+    assert all(item["region_id"] == "hormuz" for item in second["alerts"] + second["signals"])
 
 
 def test_brief_and_markdown_download(client):
@@ -177,6 +192,7 @@ def test_live_ingest_normalizes_scores_and_records_data_gaps(client, monkeypatch
     assert live["mode"] == "live"
     assert len(live["alerts"]) == 1
     assert live["alerts"][0]["tier"] == "multi-source"
+    assert live["alerts"][0]["region_id"] == "hormuz"
     # thermal 24 + news 16 + convergence 14 + recency 8 = 62 (no proximity: one point)
     assert live["alerts"][0]["score"] == 62
     assert any("Georgia Tech IODA — IODA unavailable in test." in gap for gap in live["data_gaps"])

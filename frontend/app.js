@@ -201,6 +201,10 @@
   function getArea(areaId) {
     const match = regionAreas().find((region) => region.id === areaId);
     if (match) return match;
+    if (areaId === 'global_watch') {
+      const globalWatch = (state.regions || []).find((region) => region && region.id === 'global_watch' && region.kind === 'global_watch');
+      if (globalWatch) return globalWatch;
+    }
     const fallback = fallbackArea();
     return fallback && fallback.id === areaId ? fallback : null;
   }
@@ -241,7 +245,13 @@
     const explicit = getArea(alert.region_id || alert.area_id);
     if (explicit) return explicit;
     if (alert.lat == null || alert.lon == null) return primaryArea();
-    return areaForPoint(alert.lat, alert.lon);
+    return areaForPoint(alert.lat, alert.lon) || getArea('global_watch');
+  }
+  function pointMatchesArea(lat, lon, area) {
+    if (!area) return true;
+    const found = areaForPoint(lat, lon);
+    if (area.kind === 'global_watch') return !found;
+    return Boolean(found && found.id === area.id);
   }
   function areaLabel(area) {
     if (!area) return '';
@@ -272,7 +282,7 @@
     if (!area || !state.data) return 0;
     return state.data.events.filter((event) =>
       event.location_precision === 'point' && event.lat != null && event.lon != null
-      && areaForPoint(event.lat, event.lon)?.id === area.id
+      && pointMatchesArea(event.lat, event.lon, area)
     ).length;
   }
 
@@ -472,7 +482,7 @@
       if (event.location_precision !== 'point' || event.lat == null || event.lon == null) return;
       if (state.layers[event.category] === false) return;
       const isEvidence = evidenceIds.has(event.id);
-      const outsideArea = Boolean(activeArea && areaForPoint(event.lat, event.lon)?.id !== activeArea.id);
+      const outsideArea = Boolean(activeArea && !pointMatchesArea(event.lat, event.lon, activeArea));
       const dimmed = outsideArea || (!activeArea && multiSelected && !isEvidence);
       const markerClass = ['evt-marker', isEvidence ? 'is-evidence' : '', dimmed ? 'is-dimmed' : ''].join(' ').trim();
       const marker = L.marker([event.lat, event.lon], {
@@ -543,7 +553,7 @@
     if (alert) { selectAlert(alert.id, true); return; }
     const event = (state.data && state.data.events || []).find((item) => item.id === eventId);
     if (event) {
-      const area = areaForPoint(event.lat, event.lon);
+      const area = areaForPoint(event.lat, event.lon) || getArea('global_watch');
       if (area) selectArea(area.id);
     }
   }
@@ -926,7 +936,8 @@
     const unconfirmed = incidents.length - multi;
     const rawCount = areaRawCount(area);
     const gaps = (area.local_gaps && area.local_gaps.length ? area.local_gaps : ((state.data && state.data.data_gaps) || [])).slice(0, 3);
-    const kindLabel = area.kind === 'calibration' ? 'Calibration pack' : area.kind === 'hot_zone' ? 'Hot zone' : 'Area';
+    const kindLabel = area.kind === 'calibration' ? 'Calibration pack' : area.kind === 'hot_zone' ? 'Hot zone' : area.kind === 'global_watch' ? 'Global watch' : 'Area';
+    const hasGeometry = Array.isArray(area.polygon) && area.polygon.length >= 3;
     const placeNames = (area.places || []).map((place) => place.name).filter(Boolean);
     host.innerHTML = `
       <div class="detail-scroll">
@@ -948,8 +959,8 @@
           <span><b>${unconfirmed}</b> unconfirmed</span>
           <span><b>${rawCount}</b> raw points</span>
         </div>
-        <button class="area-map-btn" type="button" data-action="fit-area" data-area-id="${esc(area.id)}">Fit area on map</button>
-        <p class="area-map-note">The map shows all incidents and raw points in this area.</p>
+        ${hasGeometry ? `<button class="area-map-btn" type="button" data-action="fit-area" data-area-id="${esc(area.id)}">Fit area on map</button>` : ''}
+        <p class="area-map-note">${hasGeometry ? 'The map shows all incidents and raw points in this area.' : 'Unmatched points outside the enabled packs stay in the global watch view.'}</p>
         <section class="detail-section">
           <h3>All incidents in this area <span class="section-count">${incidents.length}</span></h3>
           ${areaIncidentListHtml(incidents)}
@@ -957,7 +968,7 @@
         <section class="detail-section">
           <h3>Area gaps</h3>
           <ul class="detail-gaps">${gaps.map((gap) => `<li>${esc(gap)}</li>`).join('')}</ul>
-          <p class="caveat-line">Static area boundary is reference geometry, not telemetry. Click any incident to open its report and keep the map on this area.</p>
+          <p class="caveat-line">${hasGeometry ? 'Static area boundary is reference geometry, not telemetry. Click any incident to open its report and keep the map on this area.' : 'Global watch shows unmatched signals outside the enabled packs. It is not a geographic boundary. Click any incident to open its report.'}</p>
         </section>
       </div>`;
   }

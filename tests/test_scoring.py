@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from backend.models import NormalizedEvent
+from backend.regions import get_region
 from backend.scoring import build_alerts_from_events
 
 UTC = timezone.utc
@@ -159,3 +160,41 @@ def test_stale_events_are_ignored(isolated_db):
         [event("firms_viirs", "thermal", 25 * 60, lat=26.57, lon=56.38, hotspots=2)],
     )
     assert alerts == []
+
+
+def test_region_ids_follow_point_geometry_and_aoi_context(isolated_db):
+    events = [
+        event("firms_viirs", "thermal", 60, lat=26.57, lon=56.38, hotspots=2, external_id="h"),
+        event("adsb_fi", "air", 10, lat=34.85, lon=-120.40, title="US aircraft", external_id="us"),
+        event("firms_viirs", "thermal", 20, lat=51.50, lon=-0.12, hotspots=1, external_id="global"),
+    ]
+    alerts = build(isolated_db, events)
+    assert len(alerts) == 3
+    by_lat = {alert["lat"]: alert for alert in alerts}
+    assert by_lat[26.57]["region_id"] == "hormuz"
+    assert by_lat[34.85]["region_id"] == "us_calibration"
+    assert by_lat[51.50]["region_id"] == "global_watch"
+
+    isolated_db.delete_dataset("test")
+    isolated_db.upsert_events(
+        "test",
+        [event("gdelt_doc", "news", 20, title="Hormuz wire", external_id="g1")],
+        NOW,
+    )
+    hormuz_alerts = build_alerts_from_events(isolated_db.get_event_rows("test"), NOW)
+    assert len(hormuz_alerts) == 1
+    assert hormuz_alerts[0]["lat"] is None
+    assert hormuz_alerts[0]["region_id"] == "hormuz"
+
+    isolated_db.delete_dataset("test")
+    isolated_db.upsert_events(
+        "test",
+        [event("gdelt_doc", "news", 20, title="US wire", external_id="us-wire")],
+        NOW,
+    )
+    us_alerts = build_alerts_from_events(
+        isolated_db.get_event_rows("test"), NOW, aoi=get_region("us_calibration")
+    )
+    assert len(us_alerts) == 1
+    assert us_alerts[0]["lat"] is None
+    assert us_alerts[0]["region_id"] == "us_calibration"

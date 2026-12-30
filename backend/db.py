@@ -86,7 +86,8 @@ def init_db() -> None:
                 window_end TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 radius_km REAL NOT NULL DEFAULT 50,
-                window_hours REAL NOT NULL DEFAULT 6
+                window_hours REAL NOT NULL DEFAULT 6,
+                region_id TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_alerts_dataset
                 ON alerts (dataset, tier, score DESC);
@@ -528,6 +529,11 @@ def init_db() -> None:
         )
         _ensure_columns(
             conn,
+            "alerts",
+            {"region_id": "TEXT NOT NULL DEFAULT ''"},
+        )
+        _ensure_columns(
+            conn,
             "ingest_runs",
             {"fetched_at": "TEXT", "raw_observed_at": "TEXT"},
         )
@@ -705,8 +711,8 @@ def insert_alerts(dataset: str, alerts: Iterable[dict[str, Any]]) -> None:
                     location_name, primary_category, categories_json,
                     sources_json, event_ids_json, rationale_json,
                     score_breakdown_json, window_start, window_end, created_at,
-                    radius_km, window_hours
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    radius_km, window_hours, region_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     alert["id"],
@@ -729,6 +735,7 @@ def insert_alerts(dataset: str, alerts: Iterable[dict[str, Any]]) -> None:
                     to_iso(now),
                     alert.get("radius_km", 50),
                     alert.get("window_hours", 6),
+                    alert.get("region_id") or "",
                 ),
             )
         conn.commit()
