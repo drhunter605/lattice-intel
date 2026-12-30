@@ -14,13 +14,21 @@ from .config import (
     source_name,
 )
 from .connectors import (
+    fetch_adsbfi_flights,
+    fetch_airnow,
     fetch_baro_pressure,
+    fetch_celestrak_passes,
     fetch_emsc,
+    fetch_faa_tfr,
     fetch_firms,
     fetch_gdelt,
     fetch_ioda,
     fetch_nexrad_level2,
+    fetch_nga_msi,
     fetch_nws_alerts,
+    fetch_open_meteo_air,
+    fetch_open_meteo_lightning,
+    fetch_opensky_flights,
     fetch_swpc_dst,
     fetch_swpc_kp,
     fetch_usgs,
@@ -44,6 +52,7 @@ from .normalize import from_iso, to_iso, utcnow
 from .ops import record_connector_ops
 from .part7 import log_connector_proxy_observations, run_part7_analysis
 from .part8 import log_connector_radar_observations, run_part8_analysis
+from .part9 import log_connector_context_observations, run_part9_analysis
 from .scoring import build_alerts_from_events
 from .seed import seed_demo_if_needed
 
@@ -56,8 +65,16 @@ CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] 
     ("swpc_kp", fetch_swpc_kp),
     ("swpc_dst", fetch_swpc_dst),
     ("baro_pressure", fetch_baro_pressure),
+    ("opensky", fetch_opensky_flights),
+    ("adsb_fi", fetch_adsbfi_flights),
     ("nexrad_level2", fetch_nexrad_level2),
     ("nws_alerts", fetch_nws_alerts),
+    ("faa_tfr", fetch_faa_tfr),
+    ("nga_msi", fetch_nga_msi),
+    ("open_meteo_air", fetch_open_meteo_air),
+    ("airnow", fetch_airnow),
+    ("open_meteo_lightning", fetch_open_meteo_lightning),
+    ("celestrak", fetch_celestrak_passes),
 ]
 
 def _rebuild_alerts(dataset: str, now: datetime) -> list[dict[str, Any]]:
@@ -74,6 +91,7 @@ def run_live_ingest() -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     proxy_logged = 0
     radar_logged = 0
+    context_logged = 0
     with HttpClient() as client:
         for source, fetch in CONNECTORS:
             started = utcnow()
@@ -100,6 +118,13 @@ def run_live_ingest() -> dict[str, Any]:
                     radar_logged += len(radar_rows)
                 except Exception:
                     # Radar logging must not stop the PIR event loop.
+                    pass
+            if result.status in {"ok", "empty"}:
+                try:
+                    context_rows = log_connector_context_observations("live", result, now)
+                    context_logged += len(context_rows)
+                except Exception:
+                    # Context logging must not stop the PIR event loop.
                     pass
             raw_observed_at: datetime | None = None
             if source == "swpc_kp" and result.status == "ok" and result.data:
@@ -173,6 +198,13 @@ def run_live_ingest() -> dict[str, Any]:
     except Exception:
         radar_alerts = 0
         radar_suppressed = 0
+    try:
+        part9_result = run_part9_analysis("live", now=now)
+        context_alerts = len(part9_result["promoted_alerts"])
+        context_suppressed = len(part9_result["suppressed_alerts"])
+    except Exception:
+        context_alerts = 0
+        context_suppressed = 0
     return {
         "finished_at": to_iso(utcnow()),
         "connectors": results,
@@ -185,6 +217,9 @@ def run_live_ingest() -> dict[str, Any]:
         "radar_observations_logged": radar_logged,
         "radar_alerts": radar_alerts,
         "radar_suppressed": radar_suppressed,
+        "context_observations_logged": context_logged,
+        "context_alerts": context_alerts,
+        "context_suppressed": context_suppressed,
     }
 
 
@@ -196,9 +231,11 @@ def _build_data_gaps(mode: str, runs: list[dict[str, Any]]) -> list[str]:
             "as live reporting."
         )
         gaps.append(
-            "Cloudflare Radar, adsb.lol, CelesTrak, Copernicus imagery, and ACLED/UCDP "
-            "are reference-only in v0.8 and are not in the PIR-01 trigger loop. "
-            "Outbound polls use the Part 6 guard at a 30-minute baseline."
+            "Cloudflare Radar, adsb.lol, Copernicus imagery, OpenAQ, NOAA GLM flash counts, "
+            "and Sentinel-5P TROPOMI product downloads are reference-only or stubs in v0.9. "
+            "Part 9 polls FAA TFR, NGA MSI, Open-Meteo air quality, EPA AirNow public hourly "
+            "files, Open-Meteo lightning potential, and CelesTrak GP through the Part 6 guard "
+            "at a 30-minute baseline with 6-hour caches for notices and orbital elements."
         )
         return gaps
 

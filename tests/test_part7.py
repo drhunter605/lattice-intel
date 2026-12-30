@@ -75,7 +75,7 @@ def obs(
 
 
 def test_part7_rules_are_free_and_guard_locked():
-    assert __version__ == "0.8.0"
+    assert __version__ == "0.9.0"
     assert effective_interval(300) == 1800
     assert MIN_BASELINE_DAYS == 14
     assert ROLLING_BASELINE_DAYS == 30
@@ -508,7 +508,7 @@ def test_baro_and_emsc_normalizers_handle_empty_or_bad_rows():
 
 def test_part7_api_demo_and_live_ingest_logs_observations(isolated_db, monkeypatch):
     with TestClient(app) as client:
-        assert client.get("/api/health").json()["version"] == "0.8.0"
+        assert client.get("/api/health").json()["version"] == "0.9.0"
         demo = client.get("/api/part7?mode=demo")
         assert demo.status_code == 200
         data = demo.json()

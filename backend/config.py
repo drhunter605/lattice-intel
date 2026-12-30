@@ -133,17 +133,18 @@ SOURCE_CATALOG = [
     {
         "id": "firms_viirs",
         "name": "NASA FIRMS",
-        "feed": "VIIRS S-NPP 375 m NRT",
+        "feed": "VIIRS 375 m NRT area CSV, or keyless NOAA-20 global 24h CSV",
         "category": "thermal",
         "role": "Thermal anomaly proxy",
         "status": "wired",
-        "auth": "FIRMS_MAP_KEY (free)",
-        "cadence": "Poll 30 min",
+        "auth": "FIRMS_MAP_KEY (free, optional); keyless NOAA-20 global 24h CSV fallback",
+        "cadence": "Poll 30 min; keyless fallback uses a 6-hour client cache (~6.7 MB)",
         "license": "NASA open data",
         "url": "https://firms.modaps.eosdis.nasa.gov/",
         "note": (
             "Hotspots are clustered within 20 km and 2 h. A thermal hit is "
-            "never classified as a strike; it can be fire, flare, or industry."
+            "never classified as a strike; it can be fire, flare, or industry. "
+            "A free FIRMS_MAP_KEY enables the smaller AOI-bbox query."
         ),
     },
     {
@@ -297,14 +298,15 @@ SOURCE_CATALOG = [
         "feed": "Community ADS-B / Mode S states",
         "category": "air",
         "role": "Air order-of-battle proxy",
-        "status": "reference",
+        "status": "wired",
         "auth": "Anonymous, free registered account, or feeder; non-commercial",
-        "cadence": "400 anon / 4,000 registered / 8,000 feeder credits/day",
+        "cadence": "30 min via fetch_with_guard; 400 anon / 4,000 registered / 8,000 feeder credits/day",
         "license": "Non-commercial; verify OpenSky terms",
         "url": "https://opensky-network.org/",
         "note": (
-            "2026 ADS-B override. Part 4 stub slot; not polled. Sensitive "
-            "lookups need query OPSEC routing."
+            "2026 ADS-B override. Live Part 7/8 flight connector over the PIR AOI and "
+            "radar station boxes; only possible military or emergency-squawk contacts "
+            "become events. Part 4 platform slot remains reference."
         ),
     },
     {
@@ -313,14 +315,16 @@ SOURCE_CATALOG = [
         "feed": "Community ADS-B API",
         "category": "air",
         "role": "Air order-of-battle proxy",
-        "status": "reference",
+        "status": "wired",
         "auth": "Keyless; 1 request/sec; personal non-commercial use",
-        "cadence": "1 request/sec; verify current limits",
+        "cadence": "30 min via fetch_with_guard; 1 request/sec limit",
         "license": "Personal, non-commercial; verify terms",
         "url": "https://adsb.fi/",
         "note": (
-            "2026 ADS-B override. Part 4 stub slot; not polled. Personal "
-            "non-commercial use only."
+            "2026 ADS-B override. Live Part 7/8 flight connector around the PIR AOI "
+            "and radar stations; only contacts with the military database flag, "
+            "military-style callsigns, or emergency squawks/states become events. "
+            "Personal non-commercial use only. Part 4 platform slot remains reference."
         ),
     },
     {
@@ -340,19 +344,103 @@ SOURCE_CATALOG = [
         ),
     },
     {
+        "id": "faa_tfr",
+        "name": "FAA Temporary Flight Restrictions",
+        "feed": "TFR GeoServer WFS (active TFR polygons)",
+        "category": "notice",
+        "role": "Leading-indicator airspace notice",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min; notice cache 6 h",
+        "license": "US government public data",
+        "url": "https://tfr.faa.gov/tfr3/?page=list",
+        "note": (
+            "Part 9 notice feed. Parses TFR, GPS-testing, rocket-launch, naval "
+            "live-fire, security, and hazard keywords. Tags matching anomalies "
+            "scheduled/warned and suppresses them while the notice is active."
+        ),
+    },
+    {
+        "id": "nga_msi",
+        "name": "NGA Maritime Safety Information",
+        "feed": "Broadcast warnings API",
+        "category": "notice",
+        "role": "Leading-indicator maritime warning",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min; notice cache 6 h",
+        "license": "US government public data",
+        "url": "https://msi.nga.mil/",
+        "note": (
+            "Part 9 connector is wired, but msi.nga.mil returned HTTP 503 during "
+            "build. Errors are logged and retried at the guarded cadence."
+        ),
+    },
+    {
+        "id": "open_meteo_air",
+        "name": "Open-Meteo Air Quality",
+        "feed": "Air-quality API (PM2.5, NO2, SO2, PM10, CO)",
+        "category": "air_quality",
+        "role": "Industrial / chemical trace-gas proxy",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min",
+        "license": "Free non-commercial API; attribution required",
+        "url": "https://open-meteo.com/en/docs/air-quality-api",
+        "note": (
+            "Part 9 air-quality proxy at the PIR AOI ports and four radar "
+            "stations. Model/station-assimilated values, not a local sensor."
+        ),
+    },
+    {
+        "id": "airnow",
+        "name": "EPA AirNow hourly files",
+        "feed": "HourlyData .dat on files.airnowtech.org",
+        "category": "air_quality",
+        "role": "Ground-sensor air-quality proxy",
+        "status": "wired",
+        "auth": "None (public hourly files)",
+        "cadence": "Poll 30 min; latest complete UTC hour, 2-hour lag",
+        "license": "US EPA public data",
+        "url": "https://www.airnow.gov/",
+        "note": (
+            "Part 9 ground-sensor feed near KVBX, KAKQ, and KESX. Uses the "
+            "keyless hourly file path instead of the keyed AirNow API. No "
+            "AirNow hourly rows for the AOI or KAMX."
+        ),
+    },
+    {
+        "id": "open_meteo_lightning",
+        "name": "Open-Meteo Lightning Potential",
+        "feed": "Hourly lightning_potential field",
+        "category": "lightning",
+        "role": "Lightning false-positive filter proxy",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min",
+        "license": "Free non-commercial API; attribution required",
+        "url": "https://open-meteo.com/en/docs",
+        "note": (
+            "Part 9 lightning-activity proxy. Positive values within 50 km / "
+            "30 min suppress thermal, RF, radar, and outage alerts. Model output, "
+            "not NOAA GLM flash counts."
+        ),
+    },
+    {
         "id": "celestrak",
         "name": "CelesTrak",
-        "feed": "Public TLE catalog",
+        "feed": "Public GP orbital elements",
         "category": "collection",
-        "role": "Overhead collection planning",
-        "status": "reference",
+        "role": "Satellite pass coverage context",
+        "status": "wired",
         "auth": "None",
-        "cadence": "Daily / as needed",
+        "cadence": "Poll 30 min; GP cache 6 h",
         "license": "Public catalog; check per-series notes",
         "url": "https://celestrak.org/",
         "note": (
-            "Public and commercial satellites only. Planned pass-prediction "
-            "job over the AOI; not in the v0.2 ingestion loop."
+            "Part 9 pass-coverage feed for five public imaging, thermal, and "
+            "trace-gas satellites. Approximate pass windows separate overhead "
+            "coverage from no coverage; not a precision ephemeris."
         ),
     },
     {
@@ -395,7 +483,7 @@ SOURCE_BY_ID = {item["id"]: item for item in SOURCE_CATALOG}
 # other row is an integration target and is never presented as live coverage.
 MULTI_INT_SOURCES = [
     {"id": "swpc_kp", "module": "Space", "name": "NOAA SWPC Kp", "status": "wired", "access": "Keyless JSON, 1-min", "license": "NOAA open data", "note": "Global Kp. Values >= 5 suppress GNSS/RIPE outage cues instead of confirming jamming."},
-    {"id": "celestrak", "module": "Space", "name": "CelesTrak GP / TLE / SATCAT", "status": "reference", "access": "Keyless (non-5-digit IDs; SATCAT split below ID 70000)", "license": "Public catalog; check series notes", "note": "Planned epoch-diff for delta-V and inclination shifts. Public/commercial objects only."},
+    {"id": "celestrak", "module": "Space", "name": "CelesTrak GP / TLE / SATCAT", "status": "wired", "access": "Keyless GP JSON for five satellites with a 6-hour cache", "license": "Public catalog; check series notes", "note": "Part 9 pass-coverage context for five imaging, thermal, and trace-gas satellites."},
     {"id": "satnogs_ncei", "module": "Space", "name": "SatNOGS DB + NCEI archive", "status": "reference", "access": "SatNOGS API token; NCEI archive", "license": "Open / check per dataset", "note": "RF observations and space-weather history are not polled in v0.2."},
     {"id": "gfw", "module": "Maritime", "name": "Global Fishing Watch", "status": "reference", "access": "Free non-commercial API key; cite GFW", "license": "Non-commercial, attribution", "note": "Identity, encounters, loitering, port visits, SAR detections, and offshore infrastructure. Drives the shadow-fleet trigger when keyed."},
     {"id": "equasis", "module": "Maritime", "name": "Equasis registry", "status": "reference", "access": "Free account; manual or export", "license": "Equasis terms; cite", "note": "Vessel and inspection records. Used to resolve IMO to registered owner in the synthetic demo case."},

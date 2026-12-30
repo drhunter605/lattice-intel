@@ -94,6 +94,26 @@ def test_aoi_scoped_news_and_outage_do_not_form_multi_source_without_anchor(isol
     assert "wire activity" in by_source["gdelt_doc"]["title"]
 
 
+def test_aoi_scoped_news_does_not_attach_to_outside_aoi_point_cluster(isolated_db):
+    alerts = build(
+        isolated_db,
+        [
+            event("gdelt_doc", "news", 20, title="Hormuz wire item", external_id="g1"),
+            event(
+                "adsb_fi", "air", 10, lat=34.85, lon=-120.40,
+                title="Possible military aircraft — KVBX", external_id="air1",
+            ),
+        ],
+    )
+    assert len(alerts) == 2
+    assert all(alert["tier"] == "unconfirmed" for alert in alerts)
+    by_source = {alert["sources"][0]: alert for alert in alerts}
+    assert by_source["gdelt_doc"]["lat"] is None
+    assert by_source["adsb_fi"]["lat"] == 34.85
+    assert "Hormuz" not in by_source["adsb_fi"]["location_name"]
+    assert "Outside PIR AOI" in by_source["adsb_fi"]["location_name"]
+
+
 def test_repeated_wire_items_count_once_for_score_and_tier(isolated_db):
     alerts = build(
         isolated_db,

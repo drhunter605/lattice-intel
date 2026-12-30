@@ -122,6 +122,11 @@ def fetch_emsc(client: HttpClient, now: datetime | None = None) -> ConnectorResu
             status="error",
             message=f"EMSC returned HTTP {response.status_code}: {detail}",
         )
+    if response.status_code == 204 or not (response.text or "").strip():
+        return ConnectorResult(
+            status="empty",
+            message="EMSC returned no M>=2.5 events inside the AOI lookback (HTTP 204 empty body).",
+        )
     try:
         payload = response.json()
     except ValueError:

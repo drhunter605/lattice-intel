@@ -44,8 +44,8 @@ All active REST providers in the Part 6 list use `interval_seconds = 1800`:
 |---|---|---|
 | CourtListener v4 | `courtlistener` | Policy row; stub adapter |
 | NIST NVD 2.0 | `nist_nvd` | Policy row; stub adapter |
-| OpenSky Network | `opensky` | Policy row; stub adapter |
-| adsb.fi | `adsb_fi` | Policy row; stub adapter |
+| OpenSky Network | `opensky` | Wired in Part 7/8 flight connector (5 zones per cycle; 8 requests / 1,800 s) |
+| adsb.fi | `adsb_fi` | Wired in Part 7/8 flight connector (5 zones per cycle; 10 requests / 1,800 s) |
 | abuse.ch URLhaus v2 | `abusech_urlhaus` | Policy row; stub adapter; prefer bulk dump when available |
 | NASA FIRMS | `firms_viirs` | **Wired**; guarded |
 | GDELT | `gdelt_doc` | **Wired**; guarded |
@@ -57,7 +57,7 @@ All active REST providers in the Part 6 list use `interval_seconds = 1800`:
 | EMSC Seismic Portal | `emsc_quake` | **Wired** by Part 7; guarded; event summaries only, no waveforms |
 | Open-Meteo surface pressure | `open_meteo_pressure` | **Wired** by Part 7; guarded; keyless model pressure |
 
-Existing wired REST connectors also run at 1,800 seconds: USGS (`usgs_quake`), IODA (`ioda`), and NOAA SWPC Kp/Dst (`swpc_kp`). `swpc_dst` aliases the `swpc_kp` policy and does not add a separate row, so both Kp and Dst are polled at 1,800 seconds under that policy. Part 8 adds `nexrad_level2` (30 requests per 1,800 s) and `nws_api` (20 requests per 1,800 s). That makes **19 REST policy rows** in total.
+Existing wired REST connectors also run at 1,800 seconds: USGS (`usgs_quake`), IODA (`ioda`), and NOAA SWPC Kp/Dst (`swpc_kp`). `swpc_dst` aliases the `swpc_kp` policy and does not add a separate row, so both Kp and Dst are polled at 1,800 seconds under that policy. Part 8 adds `nexrad_level2` (30 requests per 1,800 s) and `nws_api` (20 requests per 1,800 s). Part 9 adds `faa_tfr` (8), `nga_msi` (20), `open_meteo_air` (6), `airnow` (6), `open_meteo_lightning` (6), and `celestrak_gp` (10 requests per 1,800 s; 6-hour client TTL cache). That makes **25 REST policy rows** in total.
 
 ### Bulk / delta feeds: once daily
 
@@ -71,7 +71,7 @@ Existing wired REST connectors also run at 1,800 seconds: USGS (`usgs_quake`), I
 | FAA Aircraft Registry | `faa_aircraft_registry` | 86,400 s |
 | CelesTrak catalog | `celestrak_catalog` | 86,400 s |
 
-That makes 7 bulk/delta policy rows and **26 provider policies** in total. Every policy has a valid token bucket: 5 to 30 requests per 1,800 seconds for REST, and 5 requests per 86,400 seconds for bulk/delta.
+That makes 7 bulk/delta policy rows and **32 provider policies** in total. Every policy has a valid token bucket: 5 to 30 requests per 1,800 seconds for REST, and 5 requests per 86,400 seconds for bulk/delta.
 
 ## Required code structure
 
@@ -84,7 +84,7 @@ That makes 7 bulk/delta policy rows and **26 provider policies** in total. Every
 | Database | `backend/db.py`: `api_usage_log`, `ingest_health`, `http_guard_cache`, `http_guard_state` tables and helpers. |
 | Wired connectors | `backend/connectors/firms.py`, `usgs.py`, `emsc.py`, `gdelt.py`, `ioda.py`, `swpc.py`, `swpc_dst.py`, `baro.py`, `nexrad.py`, `nws.py` all call `fetch_with_guard`. |
 | Ingest and scheduler | `backend/ingest.py` creates one `HttpClient` per live job; `backend/scheduler.py` defaults and floors at 1,800 seconds. |
-| Frontend | **Part 6** tab shows guard rules, cadence, provider rules, 26-row provider table, usage log, health, cache, and schema. |
+| Frontend | **Part 6** tab shows guard rules, cadence, provider rules, 32-row provider table, usage log, health, cache, and schema. |
 | Tests | `tests/test_part6.py` has 12 tests for policies, fail-closed, cache/304, cadence, persistent bucket, Retry-After, backoff/circuit, schema, connector guard usage, SWPC through the guard, and API. `tests/test_part7.py` adds Part 7 connector/guard and proxy-fusion tests. |
 
 ### Response metadata
@@ -99,7 +99,7 @@ Blocked responses use HTTP 503 for `circuit_open` / `cadence_not_due` and HTTP 4
 
 ## 2026 status and limits
 
-- **Part 6 wires no new provider; Part 7 wires three; Part 8 wires two.** Ten live connectors make network calls across 9 wired policy rows (SWPC Kp and Dst share one). The other 17 policy rows describe cadence and limits for future adapters; they are not polled.
+- **Part 6 wires no new provider; Part 7 wires three; Part 8 wires two; Part 9 wires six; OpenSky and adsb.fi flight connectors are wired.** Eighteen live connectors make network calls across 17 wired policy rows (SWPC Kp and Dst share one). The other 15 policy rows describe cadence and limits for future adapters; they are not polled.
 - Free-source quotas, provider terms, and practical rate limits were recorded from the Part 6 specification. They were **not independently verified** against provider sites. Adjust limits before wiring a new provider.
 - The cache stores response bytes and ETag/Last-Modified values in SQLite. Clear or rotate the cache if a provider's terms require it.
 - The guard paces and records calls; it does not grant a licence or make a source safe to use.

@@ -68,7 +68,7 @@ def test_part6_provider_rules_cover_active_rest_and_bulk_delta():
     assert MIN_POLL_INTERVAL_SECONDS == 1800
     assert effective_interval(300) == 1800
     assert effective_interval(7200) == 7200
-    assert __version__ == "0.8.0"
+    assert __version__ == "0.9.0"
 
     for label, provider in REQUIRED_ACTIVE_REST_RULES.items():
         policy = PROVIDER_CONFIGS[provider]
@@ -407,7 +407,7 @@ def test_swpc_connector_uses_guard_and_cache(isolated_db):
 
 def test_part6_api_demo_live_and_version(isolated_db):
     with TestClient(app) as client:
-        assert client.get("/api/health").json()["version"] == "0.8.0"
+        assert client.get("/api/health").json()["version"] == "0.9.0"
         demo = client.get("/api/part6?mode=demo")
         assert demo.status_code == 200
         data = demo.json()

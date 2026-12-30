@@ -162,7 +162,7 @@ def air_event(when: datetime, *, lat: float = 34.85, lon: float = -120.40) -> di
 
 
 def test_part8_rules_are_free_guarded_and_use_open_buckets():
-    assert __version__ == "0.8.0"
+    assert __version__ == "0.9.0"
     assert NEXRAD_BUCKET == "unidata-nexrad-level2"
     assert NEXRAD_CHUNKS_BUCKET == "unidata-nexrad-level2-chunks"
     assert "noaa-nexrad-level2" not in NEXRAD_ARCHIVE_ENDPOINT
@@ -178,13 +178,13 @@ def test_part8_rules_are_free_guarded_and_use_open_buckets():
     assert all(source["cost_usd"] == 0 for source in PROXY_SOURCES)
     assert all(source["waveform_free"] is True for source in PROXY_SOURCES)
     assert all(source["status"] != "wired" or "30 min" in str(source["access"]) for source in PROXY_SOURCES)
-    assert NWS_USER_AGENT.startswith("LATTICE-OSINT/0.8")
+    assert NWS_USER_AGENT.startswith("LATTICE-OSINT/0.9")
     for provider in ("nexrad_level2", "nws_api"):
         policy = PROVIDER_CONFIGS[provider]
         assert policy["interval_seconds"] >= 1800
         ok, detail = validate_policy(policy)
         assert ok, detail
-    assert len(PROVIDER_CONFIGS) == 26
+    assert len(PROVIDER_CONFIGS) == 32
     root = Path(__file__).resolve().parents[1] / "backend" / "connectors"
     for name in ("nexrad.py", "nws.py"):
         text = (root / name).read_text(encoding="utf-8")
@@ -629,7 +629,7 @@ def test_demo_has_promoted_single_source_weather_and_clear_cases(isolated_db):
 
 def test_part8_api_demo_live_version_and_delete(isolated_db):
     with TestClient(app) as client:
-        assert client.get("/api/health").json()["version"] == "0.8.0"
+        assert client.get("/api/health").json()["version"] == "0.9.0"
         demo = client.get("/api/part8?mode=demo")
         assert demo.status_code == 200
         data = demo.json()

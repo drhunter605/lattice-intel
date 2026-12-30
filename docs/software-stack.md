@@ -18,13 +18,14 @@ The build spec maps classified software layers to open-source replacements. This
 
 | Proxy area | Spec source | Status |
 |---|---|---|
-| Thermal / strike warning | NASA FIRMS VIIRS 375 m | **Wired** (needs free `FIRMS_MAP_KEY`). Never treated as a strike. |
+| Thermal / strike warning | NASA FIRMS VIIRS 375 m | **Wired** (optional free `FIRMS_MAP_KEY`; keyless NOAA-20 global 24h CSV fallback). Never treated as a strike. |
 | Seismic cross-reference | USGS Earthquake Catalog | **Wired**, keyless, M2.5+ in AOI. Weak corroboration in this tectonic AOI. |
 | Internet / grid disruption | Georgia Tech IODA | **Wired**, keyless, country-level BGP/network outage events for IRN, ARE, OMN. |
-| Internet disruption (second feed) | Cloudflare Radar | **Reference only.** Needs `CLOUDFLARE_RADAR_TOKEN`; not wired in v0.2. |
+| Internet disruption (second feed) | Cloudflare Radar; Georgia Tech IODA | **Part 9:** IODA is wired as the outage proxy and logs availability context; Cloudflare Radar stays a stub until a free token is supplied. See [part9.md](part9.md). |
+| Context filters (Part 9) | IODA, FAA TFR WFS, NGA MSI, Open-Meteo air quality / lightning potential, CelesTrak GP, EPA AirNow, NOAA GLM, OpenAQ, Sentinel-5P TROPOMI | **7 wired / 4 stubs / 1 demo source.** Keyless feeds through the guard with 6-hour caches for notices and orbital elements. AirNow uses public hourly files near three CONUS stations. Lightning uses the Open-Meteo model proxy; GLM raw NetCDF and Blitzortung are not polled. See [part9.md](part9.md). |
 | Narrative velocity | GDELT DOC 2.0 | **Wired**, keyless, rate-limited. One source for tiering. |
 | GNSS jamming | gpsjam.org methodology (aircraft NIC aggregated onto H3 hexes) | **Not included.** No flight data or H3 code in this repo. |
-| Air order of battle | adsb.lol, OpenSky Network, adsb.fi, AvioADSB (2026 override); ADS-B Exchange and airplanes.live skipped | **Reference/stub only.** Not wired; PIR-01 is scoped to maritime disruption. See [part4.md](part4.md). |
+| Air order of battle | adsb.lol, OpenSky Network, adsb.fi, AvioADSB (2026 override); ADS-B Exchange and airplanes.live skipped | **Part 4 slots remain reference/stub; OpenSky and adsb.fi are wired as Part 7/8 flight connectors.** See [part4.md](part4.md). |
 | Maritime order of battle | AISHub or Open Waters AIS | **Not included.** The spec says not to use aisstream.io (permanent shutdown 2026-12-31; no new keys); LATTICE does not. |
 | Overhead imagery / SAR | Copernicus Data Space (Sentinel-1 SAR, Sentinel-2 optical), ASF Vertex, Off-Nadir Delta | **Reference only.** The brief recommends an imagery check after a multi-source cue; it does not fetch scenes. |
 | Human-verified conflict baseline | ACLED, UCDP | **Reference only.** Slower cadence; respect ACLED's non-commercial research license. |
@@ -67,7 +68,7 @@ The build spec maps classified software layers to open-source replacements. This
 | Non-US corporate / UBO | UK Companies House API (OGL v3.0), Canada BODS; OpenCorporates skipped | **Stubs/reference.** UK officers and PSC filings, Canada federal beneficial ownership. OpenCorporates free access is narrow and Essentials starts at £2,250/yr. |
 | R&D, biotech, macro | OpenAlex (CC0), Crossref, Semantic Scholar, arXiv, ClinicalTrials.gov v2, PubMed, openFDA, World Bank, HDX HAPI, ReliefWeb | **Stubs.** No API calls. Key/contact env slots declared; Semantic Scholar and PubMed keys advised. |
 | Network exposure and cloud EO | Shodan InternetDB, GreyNoise, crt.sh, RIPEstat, RIPE RIS, Microsoft Planetary Computer (STAC + NASA HLS v2.0 COGs) | **Stubs.** No queries. Planetary Computer data free; Azure compute paid only if used and not used here. |
-| ADS-B override | adsb.lol (500 keyless/day, 1,000 free key/day, 7,200/day with feeder; ODbL 1.0), OpenSky Network, adsb.fi, AvioADSB | **Reference/stubs.** ADS-B Exchange and airplanes.live skipped. AvioADSB adds ACARS/VDL2/HFDL/SATCOM/ADS-C datalinks; no datalink text collected. |
+| ADS-B override | adsb.lol (500 keyless/day, 1,000 free key/day, 7,200/day with feeder; ODbL 1.0), OpenSky Network, adsb.fi, AvioADSB | **Part 4 reference/stubs; OpenSky and adsb.fi are wired in Part 7/8.** ADS-B Exchange and airplanes.live skipped. AvioADSB adds ACARS/VDL2/HFDL/SATCOM/ADS-C datalinks; no datalink text collected. |
 | Patent override | USPTO Open Data Portal only; PatentsView skipped | **Stub.** PatentsView shut down 2026-03-20; Part 3 `uspto_odp` note updated. |
 | Scope boundary | Paid commercial feeds, proprietary internal telemetry, automated strategic intent | **Stubs only.** No records, no substitute telemetry, no mock. Human ACH queue handles ambiguity. |
 | Shared spine | Splink ER, ICS 206-01 provenance, ACH queue, anti-spoofing, query OPSEC | **Reused from Part 3.** No second scorer, schema, queue, gate, or OPSEC wrapper. |
@@ -90,12 +91,12 @@ The build spec maps classified software layers to open-source replacements. This
 | Area | Rule | Status in v0.6 |
 |---|---|---|
 | Uniform cadence | Active REST polling at 30 minutes or greater; never faster unless a bulk/delta drop | **Included.** Scheduler default and floor are 1,800 seconds. |
-| Shared HTTP client | `HttpClient.fetch_with_guard(provider, url, params, ttl_s)` used by every adapter; no raw connector HTTP calls | **Included.** FIRMS, USGS, EMSC, GDELT, IODA, SWPC Kp/Dst, and Open-Meteo pressure use the guard (8 connectors across 7 wired policy rows). |
+| Shared HTTP client | `HttpClient.fetch_with_guard(provider, url, params, ttl_s)` used by every adapter; no raw connector HTTP calls | **Included.** FIRMS, USGS, EMSC, GDELT, IODA, SWPC Kp/Dst, Open-Meteo pressure, flights, NEXRAD/NWS, and Part 9 context feeds use the guard (18 connectors across 17 wired policy rows). |
 | Local caching | TTL + ETag/Last-Modified keyed by `(provider, endpoint, params_hash)`; 304 is a zero-payload cache hit | **Included.** SQLite `http_guard_cache` and `http_guard_state`. |
 | Token bucket | Per-provider fixed window persisted across restarts | **Included.** `api_usage_log` with `provider`, `window_start`, `req_count`, `last_429_at`, `circuit_open_until`. |
 | Backoff and circuit breaker | Honor Retry-After; else base * 2^attempt + jitter; max 5 retries; one failed loop opens a 30-minute provider circuit | **Included.** Circuit status is logged to `ingest_health`; other providers continue. |
 | Bulk / delta preference | Daily bulk/delta feeds for adsb.lol, Trade.gov CSL, UK Sanctions List, FCC ULS, OFAC SDN, FAA Aircraft Registry, CelesTrak | **Policy only.** 7 bulk/delta rows at 86,400 s; no bulk job is wired. |
-| Named active REST rules | CourtListener v4, NVD 2.0, OpenSky, adsb.fi, URLhaus v2, FIRMS, GDELT, EIA v2, UN Comtrade, Climate TRACE, PubMed, Semantic Scholar, EMSC, Open-Meteo, NEXRAD Level II, NWS Context API | **Policy rows.** FIRMS, GDELT, USGS, IODA, SWPC Kp/Dst, EMSC, Open-Meteo, NEXRAD, and NWS are wired; the other REST rows are stubs at 1,800 s. Total: 26 policies (19 REST, 7 bulk/delta). |
+| Named active REST rules | CourtListener v4, NVD 2.0, OpenSky, adsb.fi, URLhaus v2, FIRMS, GDELT, EIA v2, UN Comtrade, Climate TRACE, PubMed, Semantic Scholar, EMSC, Open-Meteo, NEXRAD Level II, NWS Context API | **Policy rows.** FIRMS, GDELT, USGS, IODA, SWPC Kp/Dst, EMSC, Open-Meteo, OpenSky, adsb.fi, NEXRAD, and NWS are wired; the other REST rows are stubs at 1,800 s. Total: 26 policies (19 REST, 7 bulk/delta). |
 | Fail closed | Missing rate-limit config refuses to poll | **Included.** Raises `RateLimitConfigError` before network; no provider is contacted. |
 
 ## Part 7 physical proxy coverage (v0.7)
@@ -104,7 +105,7 @@ The build spec maps classified software layers to open-source replacements. This
 |---|---|---|
 | Ionospheric / RF disturbance | NOAA SWPC Kp and Kyoto Dst; EPOS/IGS hourly local summary | **Kp/Dst wired** as global storm context; **IGS/EPOS stub** (no keyless endpoint wired). Local GNSS scintillation metric exists in the engine and demo; live local RF coverage is a gap. |
 | Acoustic / blast detection | USGS and EMSC seismic summaries; Open-Meteo 15-minute surface pressure, wind, precipitation | **Wired, guarded, $0.** Event summaries and gridded model pressure only; no waveforms. NOAA NWS (US-only) and OpenWeather (needs key) are not used. |
-| Cross-domain fusion | Part 3 AIS gate, NASA FIRMS, GDELT DOC 2.0; OpenSky, adsb.fi | **Reused/read-only** for AIS, FIRMS, GDELT; **flight-diversion slots are stubs**. 50 km / 60 min alignment, ≥2 independent domains and ≥2 sources. |
+| Cross-domain fusion | Part 3 AIS gate, NASA FIRMS, GDELT DOC 2.0; OpenSky, adsb.fi | **Reused/read-only** for AIS, FIRMS, GDELT; **OpenSky and adsb.fi flight connectors are wired**. 50 km / 60 min alignment, ≥2 independent domains and ≥2 sources. |
 | Baseline and alert logic | `proxy_observations`, `proxy_alerts`, rolling 30-day baseline | **Included.** `> 2.5σ` trigger; static thresholds until 14 distinct days; disconfirmation checks; suppressed single-source noise; output tuple required by the spec. |
 | Part 7 screen | 3 modules, 12-row register, baselines, observations, alerts, suppressed candidates, guardrails, schema | **Included.** Demo has one promoted six-domain cue and one suppressed seismic candidate; Live stays empty until guarded collection logs readings. |
 
@@ -114,7 +115,7 @@ The build spec maps classified software layers to open-source replacements. This
 |---|---|---|
 | Dual-polarization filter | NEXRAD Level II on AWS Open Data (`unidata-nexrad-level2`) | **Wired, guarded, $0.** Unsigned S3 REST (the `--no-sign-request` equivalent). First 8 bzip2 blocks and up to 360 radials per scan. The chunks bucket is documented as a slot; the deprecated `noaa-nexrad-level2` bucket is not used. |
 | Weather gate | NWS Context API active alerts by point | **Wired, guarded, $0.** Custom User-Agent required. Active precipitation or storm alerts suppress radar candidates; missing or stale context (>90 min) fails closed. |
-| Cross-domain fusion | OpenSky, adsb.fi flight slots; NASA FIRMS; GDELT DOC 2.0 | **Flight adapters are stubs; FIRMS/GDELT are reused.** 50 km / 60 min alignment, ≥2 independent domains and ≥2 sources. GDELT has no point geometry and is AOI-scoped by time only. |
+| Cross-domain fusion | OpenSky, adsb.fi flight connectors; NASA FIRMS; GDELT DOC 2.0 | **OpenSky and adsb.fi are wired; FIRMS/GDELT are reused.** 50 km / 60 min alignment, ≥2 independent domains and ≥2 sources. GDELT has no point geometry and is AOI-scoped by time only. |
 | Alert logic | `radar_observations`, `radar_alerts`, dual-pol filter | **Included.** Reflectivity >= 20 dBZ and CC < 0.80; disconfirmation checks; suppressed single-source and weather-affected returns; output `(timestamp, station_id, lat, lon, cc_value, reflectivity_dbz, corroborated_sources)`. |
 | Part 8 screen | 2 modules, 7-row register, four target stations, radar/weather rows, alerts, suppressed candidates, guardrails, schema | **Included.** Demo has one promoted KVBX cluster and two suppressed candidates; Live shows real scans after guarded collection. |
 

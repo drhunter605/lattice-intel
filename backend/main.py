@@ -21,6 +21,7 @@ from .part5 import get_part5
 from .part6 import get_part6
 from .part7 import get_part7
 from .part8 import get_part8
+from .part9 import get_part9
 from .seed import seed_demo_if_needed
 from .snapshots import capture_snapshot, snapshot_content
 from .tradecraft import get_tradecraft
@@ -150,6 +151,14 @@ def part7(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
 def part8(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
     try:
         return get_part8(mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/part9")
+def part9(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
+    try:
+        return get_part9(mode)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

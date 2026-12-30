@@ -117,13 +117,13 @@ PROVIDERS: list[dict[str, object]] = [
         note="Active REST rule: NVD 2.0 is set to the 30-minute cadence. Stub in v0.6.",
     ),
     _policy(
-        "opensky", "OpenSky Network", requests_per_window=5,
+        "opensky", "OpenSky Network", requests_per_window=8,
         aliases=("opensky_network",),
-        note="Active REST rule: OpenSky states polling is set to 30 minutes. Stub in v0.6.",
+        note="Active REST rule: OpenSky states polling is set to 30 minutes. Wired in v0.8 over the PIR AOI plus four radar station boxes (5 requests per cycle; up to 240 credits/day under the 400 anonymous limit).",
     ),
     _policy(
         "adsb_fi", "adsb.fi", requests_per_window=10,
-        note="Active REST rule: adsb.fi is set to the 30-minute cadence. Stub in v0.6.",
+        note="Active REST rule: adsb.fi is set to the 30-minute cadence. Wired in v0.8 for the PIR AOI plus four radar station zones (5 requests per cycle; keyless personal non-commercial use).",
     ),
     _policy(
         "abusech_urlhaus", "abuse.ch URLhaus v2", requests_per_window=10,
@@ -202,6 +202,37 @@ PROVIDERS: list[dict[str, object]] = [
         interval_seconds=BULK_DAILY_INTERVAL_SECONDS, requests_per_window=5,
         aliases=("celestrak",),
         note="Daily bulk TLE/GP catalog download instead of per-object REST loops.",
+    ),
+    _policy(
+        "faa_tfr", "FAA Temporary Flight Restrictions WFS",
+        interval_seconds=MIN_POLL_INTERVAL_SECONDS, requests_per_window=8,
+        note="Part 9 active TFR GeoJSON with a 6-hour client TTL cache.",
+    ),
+    _policy(
+        "nga_msi", "NGA Maritime Safety Information",
+        interval_seconds=MIN_POLL_INTERVAL_SECONDS, requests_per_window=20,
+        note="Part 9 broadcast warnings with a 6-hour client TTL cache; 20 allows a full retry loop plus the next cycle.",
+    ),
+    _policy(
+        "open_meteo_air", "Open-Meteo Air Quality",
+        interval_seconds=MIN_POLL_INTERVAL_SECONDS, requests_per_window=6,
+        note="Part 9 keyless multi-location air quality for seven monitored points.",
+    ),
+    _policy(
+        "airnow", "EPA AirNow public hourly files",
+        interval_seconds=MIN_POLL_INTERVAL_SECONDS, requests_per_window=6,
+        note="Part 9 keyless AirNow ground-sensor hourly files with a 2-hour publication lag.",
+    ),
+    _policy(
+        "open_meteo_lightning", "Open-Meteo Lightning Potential",
+        interval_seconds=MIN_POLL_INTERVAL_SECONDS, requests_per_window=6,
+        note="Part 9 keyless lightning-potential proxy for seven monitored points.",
+    ),
+    _policy(
+        "celestrak_gp", "CelesTrak GP pass coverage",
+        interval_seconds=MIN_POLL_INTERVAL_SECONDS, requests_per_window=10,
+        aliases=("celestrak_passes",),
+        note="Part 9 five fixed GP objects with a 6-hour client TTL cache; not the daily bulk catalog.",
     ),
 ]
 

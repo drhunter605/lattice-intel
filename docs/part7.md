@@ -29,7 +29,7 @@ Strict limits: **$0 public proxy feeds only**. No paid API, no raw high-frequenc
 |---|---|---|---|
 | 1. Ionospheric / RF disturbance (GNSS scintillation proxy) | `rf` | NOAA SWPC Kp and Kyoto Dst (wired); EPOS/IGS hourly ionospheric summary (stub); synthetic demo readings | Flag a local scintillation reading above baseline only when it does not correlate with a global solar or geomagnetic storm. RF candidates fail closed if no fresh Kp/Dst context exists within 2 hours. |
 | 2. Acoustic / blast detection (infrasound, seismic, barometric proxy) | `seismic`, `pressure` | USGS, EMSC (wired); Open-Meteo 15-minute surface pressure, wind, and precipitation (wired); synthetic demo readings | Flag shallow earthquakes and sudden pressure spikes above baseline. A weather front suppresses the pressure reading; tectonic background makes a lone shallow quake weak corroboration. No infrasound waveform is ingested. |
-| 3. Cross-domain fusion and correlation | `air`, `maritime`, `thermal`, `news` | Part 3 AIS gate, NASA FIRMS, GDELT DOC 2.0 (reused); OpenSky and adsb.fi flight-diversion slots (stubs); synthetic demo readings | Cross-reference flagged physical anomalies within 50 km / 60 min. Suppress single-source noise; promote only when 2 or more independent domains and 2 or more sources align. |
+| 3. Cross-domain fusion and correlation | `air`, `maritime`, `thermal`, `news` | Part 3 AIS gate, NASA FIRMS, GDELT DOC 2.0 (reused); OpenSky and adsb.fi flight connectors (wired); synthetic demo readings | Cross-reference flagged physical anomalies within 50 km / 60 min. Suppress single-source noise; promote only when 2 or more independent domains and 2 or more sources align. |
 
 Open-Meteo values are gridded model output, not a local barometer. It is used instead of NOAA NWS (US-only) or OpenWeather (free tier needs a key) because it is keyless and $0. EMSC event summaries are used instead of waveforms.
 
@@ -58,15 +58,15 @@ Open-Meteo values are gridded model output, not a local barometer. It is used in
 
 ## Source register (12 rows)
 
-- **Wired (5):** `swpc_kp`, `swpc_dst` (under the shared `swpc_kp` policy), `usgs_quake`, `emsc_quake`, `open_meteo_pressure`.
+- **Wired (7):** `swpc_kp`, `swpc_dst` (under the shared `swpc_kp` policy), `usgs_quake`, `emsc_quake`, `open_meteo_pressure`, `opensky`, `adsb_fi`.
 - **Reused (3):** `part3_ais_gate` (reads existing AIS anomaly/track rows), `firms_viirs`, `gdelt_doc`.
-- **Stubs (3):** `igs_ionosphere`, `opensky`, `adsb_fi`. Stubs send no request.
+- **Stubs (1):** `igs_ionosphere`. Stubs send no request.
 - **Demo (1):** `demo_synthetic`, synthetic-only rows in the `demo` dataset.
 - Every row has `cost_usd = 0` and `waveform_free = true`.
 
 ### Provider policies
 
-Part 7 adds two Part 6 REST policies (`emsc_quake`, `open_meteo_pressure`) and maps `swpc_dst` to the existing `swpc_kp` policy. Part 6 now has **24 provider policies**: **17 active REST** and **7 bulk/delta**. Eight live connectors use the guard across 7 wired policy rows; the other 17 policy rows remain configuration for future adapters.
+Part 7 adds two Part 6 REST policies (`emsc_quake`, `open_meteo_pressure`) and maps `swpc_dst` to the existing `swpc_kp` policy. Part 6 now has **26 provider policies**: **19 active REST** and **7 bulk/delta**. Twelve live connectors use the guard across 11 wired policy rows; the other 15 policy rows remain configuration for future adapters. OpenSky (8 requests / 1,800 s) and adsb.fi (10 requests / 1,800 s) poll the PIR AOI plus four radar station zones, five requests per cycle.
 
 ## Data schema
 
@@ -84,16 +84,16 @@ The **Part 7** tab shows the hero summary, gaps, mobile dashboard alerts with th
 ## Demo and live behaviour
 
 - **Demo** seeds 30 synthetic baseline days for GNSS, pressure, and seismic metrics, quiet Kp/Dst context, one aligned cluster (`rf`, `pressure`, `air`, `maritime`, `thermal`, `news`), and one far single-source seismic anomaly. Result: 188 observations, 3 ready baselines, 3 flagged physical anomalies, **1 promoted alert, 1 suppressed candidate**. The base demo and Part 7 seed markers are refreshed together so the aligned cluster stays stable.
-- **Live** starts with 0 observations, 0 baselines, 0 alerts, and 0 suppressed candidates. Pressing **Collect live** polls the wired free feeds and logs Kp, Dst, seismic, and pressure readings. The demo dataset never mixes with live data.
+- **Live** starts with 0 observations, 0 baselines, 0 alerts, and 0 suppressed candidates. Pressing **Collect live** polls the wired free feeds, logs Kp, Dst, seismic, and pressure readings, and stores OpenSky/adsb.fi possible military or emergency-squawk contacts as unconfirmed `air` events. The demo dataset never mixes with live data.
 
 ## Tests
 
-`tests/test_part7.py` has 11 tests: config/guardrails, rolling baseline, static thresholds, RF storm disconfirmation, pressure weather-front disconfirmation, 50 km / 60 min boundaries, output tuple and disconfirmation shape, schema/upsert, connector mocks/cache, normalizers, and API/demo/live ingest. Full suite: **93 passed**.
+`tests/test_part7.py` has 11 tests: config/guardrails, rolling baseline, static thresholds, RF storm disconfirmation, pressure weather-front disconfirmation, 50 km / 60 min boundaries, output tuple and disconfirmation shape, schema/upsert, connector mocks/cache, normalizers, and API/demo/live ingest. Full suite: **112 passed**.
 
 ## Limits and honest gaps
 
 - **Local GNSS/ionospheric summary (IGS/EPOS) is a stub.** Live local RF anomaly readings have no wired free feed yet; SWPC Kp and Dst are global storm context only. Demo supplies synthetic local scintillation.
-- **Flight-diversion adapters (OpenSky, adsb.fi) are stubs.** The fusion engine accepts flight-diversion observations or `air` events when added, but no live diversion feed is polled.
+- **OpenSky and adsb.fi are live flight connectors.** They report only contacts flagged as possible military (database flag or callsign heuristic) or emergency-squawk/emergency-state aircraft, over the PIR AOI and radar station zones. A contact is a collection cue, not a confirmed diversion or mission.
 - **No live AIS poll.** Maritime correlation reuses existing Part 3 AIS anomaly/track rows. These are empty in live mode until a free AIS track is stored; demo AIS is synthetic.
 - **Open-Meteo pressure is model output**, not a local barometer. Weather-front disconfirmation uses supplied wind speed and precipitation fields when present.
 - **GDELT has no point geometry.** A GDELT match is AOI-scoped and time-window only; it cannot establish a point location.

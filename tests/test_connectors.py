@@ -1,6 +1,10 @@
 from datetime import datetime, timedelta, timezone
 
-from backend.connectors.firms import fetch_firms, normalize_firms_csv
+from backend.connectors.firms import (
+    FIRMS_KEYLESS_CSV_URL,
+    fetch_firms,
+    normalize_firms_csv,
+)
 from backend.connectors.gdelt import normalize_gdelt_articles
 from backend.connectors.ioda import normalize_ioda_payload
 from backend.connectors.usgs import normalize_usgs_geojson
@@ -30,12 +34,40 @@ def test_firms_csv_clusters_close_hotspots_and_keeps_caveat():
     assert "shallow" not in clustered.summary.lower()
 
 
-def test_firms_without_key_is_skipped(monkeypatch):
+def test_firms_without_key_uses_keyless_global_csv(monkeypatch):
     monkeypatch.setattr("backend.connectors.firms.FIRMS_MAP_KEY", "")
-    result = fetch_firms(client=None)  # type: ignore[arg-type]
-    assert result.status == "skipped"
-    assert "FIRMS_MAP_KEY" in result.message
-    assert result.events == []
+    csv_text = "\n".join(
+        [
+            "latitude,longitude,bright_ti4,scan,track,acq_date,acq_time,satellite,confidence,version,bright_ti5,frp,daynight",
+            "26.57,56.38,330,1,1,2026-12-29,1100,N20,nominal,2.0NRT,290,12.5,D",
+            "26.58,56.39,335,1,1,2026-12-29,1105,N20,nominal,2.0NRT,290,14.0,D",
+            "40.00,40.00,330,1,1,2026-12-29,1000,N20,nominal,2.0NRT,290,3.0,D",
+        ]
+    )
+
+    class FakeResponse:
+        status_code = 200
+        text = csv_text
+
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+
+        def fetch_with_guard(self, provider, url, params, ttl_s):
+            self.calls.append((provider, url, params, ttl_s))
+            return FakeResponse()
+
+    client = FakeClient()
+    result = fetch_firms(client, NOW)
+    assert result.status == "ok"
+    assert result.fetched == 1
+    assert result.events[0].category == "thermal"
+    assert result.events[0].raw["hotspots"] == 2
+    assert "keyless" in result.message
+    assert len(client.calls) == 1
+    assert client.calls[0][0] == "firms_viirs"
+    assert client.calls[0][1] == FIRMS_KEYLESS_CSV_URL
+    assert client.calls[0][3] == 6 * 3600
 
 
 def test_usgs_geojson_normalization():

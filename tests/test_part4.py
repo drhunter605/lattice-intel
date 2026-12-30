@@ -155,9 +155,10 @@ def test_2026_overrides_apply_over_part1_and_part3():
     assert part1["adsb_lol"]["status"] == "reference"
     assert "2026" in part1["adsb_lol"]["note"]
     assert "ODbL 1.0" in part1["adsb_lol"]["license"]
-    for source_id in ("opensky", "adsb_fi", "avioadsb"):
-        assert part1[source_id]["status"] == "reference"
-        assert "2026" in part1[source_id]["note"]
+    assert part1["opensky"]["status"] == "wired"
+    assert part1["adsb_fi"]["status"] == "wired"
+    assert part1["avioadsb"]["status"] == "reference"
+    assert "2026" in part1["avioadsb"]["note"]
     part3 = {row["id"]: row for row in PART3_SOURCES}
     assert part3["uspto_odp"]["status"] == "stub"
     assert "PatentsView" in part3["uspto_odp"]["note"]

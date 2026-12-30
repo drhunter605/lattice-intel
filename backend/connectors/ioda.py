@@ -10,7 +10,7 @@ import httpx
 from ..config import PIR
 from ..http_guard import HttpClient
 from ..models import NormalizedEvent
-from ..normalize import utcnow
+from ..normalize import to_iso, utcnow
 from .base import ConnectorResult
 
 UTC = timezone.utc
@@ -92,6 +92,68 @@ def normalize_ioda_payload(
     return events
 
 
+def build_ioda_context_observations(
+    events: list[NormalizedEvent],
+    codes: list[str],
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Build Part 9 availability-index readings from IODA events."""
+    now = now or utcnow()
+    bbox = PIR["bbox"]
+    lat = (float(bbox["south"]) + float(bbox["north"])) / 2.0
+    lon = (float(bbox["west"]) + float(bbox["east"])) / 2.0
+    observations: list[dict[str, Any]] = []
+    for code in codes:
+        country_name = AOI_COUNTRIES.get(code, code)
+        country_events = [
+            event for event in events
+            if str((event.raw or {}).get("country_code") or "") == code
+        ]
+        scores = [float((event.raw or {}).get("score") or 0.0) for event in country_events]
+        max_score = max(scores) if scores else 0.0
+        # Event count is a proxy: no reported event = full availability index (1.0).
+        value = 0.25 if country_events else 1.0
+        observations.append(
+            {
+                "observation_id": f"part9:ioda:{code}:{now.strftime('%Y%m%dT%H')}",
+                "kind": "outage",
+                "source": "ioda",
+                "domain": "outage",
+                "metric": "ioda_availability_index",
+                "value": value,
+                "unit": "index 0-1",
+                "lat": round(lat, 4),
+                "lon": round(lon, 4),
+                "location_id": code,
+                "location_name": country_name,
+                "observed_at": to_iso(now),
+                "title": f"IODA availability proxy — {country_name}",
+                "summary": (
+                    f"IODA country-level outage summary for {country_name}: "
+                    + (
+                        f"{len(country_events)} reported event(s), max score {max_score:.0f}. "
+                        if country_events
+                        else "no reported outage event in the AOI lookback. "
+                    )
+                    + "Country scope has no point geometry; the AOI center is a labelled proxy point."
+                ),
+                "raw": {
+                    "country_code": code,
+                    "location_name": country_name,
+                    "event_count": len(country_events),
+                    "max_score": max_score,
+                    "event_ids": [event.external_id for event in country_events[:10]],
+                    "country_scope": True,
+                    "proxy_point": "AOI center",
+                    "note": "Country-level outage proxy; not a point fix.",
+                    "synthetic": False,
+                },
+                "synthetic": False,
+            }
+        )
+    return observations
+
+
 def fetch_ioda(client: HttpClient, now: datetime | None = None) -> ConnectorResult:
     now = now or utcnow()
     since = now - timedelta(hours=PIR["lookback_hours"])
@@ -114,6 +176,8 @@ def fetch_ioda(client: HttpClient, now: datetime | None = None) -> ConnectorResu
     if errors and not payloads:
         return ConnectorResult(status="error", message="IODA request failed: " + "; ".join(errors))
     events = normalize_ioda_payload(payloads, now)
+    context_rows = build_ioda_context_observations(events, list(payloads), now)
+    data = {"kind": "context", "observations": context_rows}
     if not events:
         suffix = f" Partial errors: {'; '.join(errors)}" if errors else ""
         return ConnectorResult(
@@ -122,6 +186,8 @@ def fetch_ioda(client: HttpClient, now: datetime | None = None) -> ConnectorResu
                 "IODA reported no country-level outage event starting inside the AOI "
                 f"lookback.{suffix}"
             ),
+            fetched=len(context_rows),
+            data=data,
         )
     suffix = f" Partial errors: {'; '.join(errors)}" if errors else ""
     return ConnectorResult(
@@ -131,4 +197,5 @@ def fetch_ioda(client: HttpClient, now: datetime | None = None) -> ConnectorResu
         ),
         events=events,
         fetched=len(events),
+        data=data,
     )

@@ -464,6 +464,53 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_radar_alerts_dataset
                 ON radar_alerts (dataset, status, confidence_score DESC);
+            CREATE TABLE IF NOT EXISTS context_observations (
+                dataset TEXT NOT NULL,
+                observation_id TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'context',
+                source TEXT NOT NULL DEFAULT '',
+                domain TEXT NOT NULL DEFAULT '',
+                metric TEXT NOT NULL DEFAULT '',
+                value REAL,
+                unit TEXT NOT NULL DEFAULT '',
+                lat REAL,
+                lon REAL,
+                location_id TEXT NOT NULL DEFAULT '',
+                location_name TEXT NOT NULL DEFAULT '',
+                observed_at TEXT NOT NULL,
+                ingested_at TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL DEFAULT '',
+                raw_json TEXT NOT NULL DEFAULT '{}',
+                synthetic INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (dataset, observation_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_context_obs_dataset_time
+                ON context_observations (dataset, observed_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_context_obs_domain
+                ON context_observations (dataset, domain, observed_at DESC);
+            CREATE TABLE IF NOT EXISTS context_alerts (
+                dataset TEXT NOT NULL,
+                alert_id TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                lat REAL,
+                lon REAL,
+                trigger_sources_json TEXT NOT NULL DEFAULT '[]',
+                domains_json TEXT NOT NULL DEFAULT '[]',
+                suppressed_by_json TEXT NOT NULL DEFAULT '[]',
+                coverage_status TEXT NOT NULL DEFAULT 'unknown',
+                confidence_score INTEGER NOT NULL DEFAULT 0,
+                notice_status TEXT NOT NULL DEFAULT 'unannounced',
+                disconfirmation_check_json TEXT NOT NULL DEFAULT '{}',
+                summary TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'suppressed',
+                anchor_observation_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                synthetic INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (dataset, alert_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_context_alerts_dataset
+                ON context_alerts (dataset, status, confidence_score DESC);
             """
         )
         _ensure_columns(
@@ -631,11 +678,13 @@ def delete_dataset(dataset: str) -> None:
             "ais_track_points", "ais_anomalies", "analyst_queue", "ops_quarantine",
             "proxy_observations", "proxy_alerts",
             "radar_observations", "radar_alerts",
+            "context_observations", "context_alerts",
         ):
             conn.execute(f"DELETE FROM {table} WHERE dataset = ?", (dataset,))
         if dataset == "demo":
             conn.execute("DELETE FROM meta WHERE key = 'part7_demo_seeded_at'")
             conn.execute("DELETE FROM meta WHERE key = 'part8_demo_seeded_at'")
+            conn.execute("DELETE FROM meta WHERE key = 'part9_demo_seeded_at'")
         conn.commit()
 
 
@@ -2489,3 +2538,194 @@ def list_radar_alerts(dataset: str) -> list[dict[str, Any]]:
             (dataset,),
         ).fetchall()
     return [_radar_alert_from_row(row) for row in rows]
+
+
+def _context_observation_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    item["raw"] = json.loads(item.pop("raw_json") or "{}")
+    item["synthetic"] = bool(item.get("synthetic"))
+    if item.get("value") is not None:
+        item["value"] = float(item["value"])
+    return item
+
+
+def upsert_context_observations(
+    dataset: str,
+    observations: Iterable[dict[str, Any]],
+    now: datetime | None = None,
+) -> int:
+    """Log Part 9 context readings (outage, notices, lightning, passes, air quality)."""
+    now = now or utcnow()
+    ingested = to_iso(now)
+    count = 0
+    with closing(_connect()) as conn:
+        for obs in observations:
+            observation_id = str(obs["observation_id"])
+            conn.execute(
+                """
+                INSERT INTO context_observations (
+                    dataset, observation_id, kind, source, domain, metric, value, unit,
+                    lat, lon, location_id, location_name, observed_at, ingested_at,
+                    title, summary, raw_json, synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset, observation_id) DO UPDATE SET
+                    kind = excluded.kind,
+                    source = excluded.source,
+                    domain = excluded.domain,
+                    metric = excluded.metric,
+                    value = excluded.value,
+                    unit = excluded.unit,
+                    lat = excluded.lat,
+                    lon = excluded.lon,
+                    location_id = excluded.location_id,
+                    location_name = excluded.location_name,
+                    observed_at = excluded.observed_at,
+                    ingested_at = excluded.ingested_at,
+                    title = excluded.title,
+                    summary = excluded.summary,
+                    raw_json = excluded.raw_json,
+                    synthetic = excluded.synthetic
+                """,
+                (
+                    dataset,
+                    observation_id,
+                    str(obs.get("kind") or "context"),
+                    str(obs.get("source") or ""),
+                    str(obs.get("domain") or ""),
+                    str(obs.get("metric") or ""),
+                    float(obs["value"]) if obs.get("value") is not None else None,
+                    str(obs.get("unit") or ""),
+                    float(obs["lat"]) if obs.get("lat") is not None else None,
+                    float(obs["lon"]) if obs.get("lon") is not None else None,
+                    str(obs.get("location_id") or ""),
+                    str(obs.get("location_name") or ""),
+                    str(obs["observed_at"]),
+                    ingested,
+                    str(obs.get("title") or ""),
+                    str(obs.get("summary") or ""),
+                    json.dumps(obs.get("raw") or {}, ensure_ascii=False, default=str),
+                    int(bool(obs.get("synthetic"))),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_context_observations(
+    dataset: str,
+    *,
+    since_hours: int = 24,
+    now: datetime | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    now = now or utcnow()
+    cutoff = to_iso(now - timedelta(hours=max(0, since_hours)))
+    sql = (
+        "SELECT * FROM context_observations WHERE dataset = ? AND observed_at >= ? "
+        "ORDER BY observed_at DESC, observation_id"
+    )
+    params: list[Any] = [dataset, cutoff]
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(int(limit))
+    with closing(_connect()) as conn:
+        rows = conn.execute(sql, tuple(params)).fetchall()
+    return [_context_observation_from_row(row) for row in rows]
+
+
+def prune_context_observations(
+    dataset: str,
+    *,
+    older_than_days: int = 35,
+    now: datetime | None = None,
+) -> None:
+    now = now or utcnow()
+    cutoff = to_iso(now - timedelta(days=max(1, older_than_days)))
+    with closing(_connect()) as conn:
+        conn.execute(
+            "DELETE FROM context_observations WHERE dataset = ? AND observed_at < ?",
+            (dataset, cutoff),
+        )
+        conn.commit()
+
+
+def delete_context_dataset(dataset: str) -> None:
+    with closing(_connect()) as conn:
+        conn.execute("DELETE FROM context_observations WHERE dataset = ?", (dataset,))
+        conn.execute("DELETE FROM context_alerts WHERE dataset = ?", (dataset,))
+        if dataset == "demo":
+            conn.execute("DELETE FROM meta WHERE key = 'part9_demo_seeded_at'")
+        conn.commit()
+
+
+def _context_alert_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    item["trigger_sources"] = json.loads(item.pop("trigger_sources_json") or "[]")
+    item["domains"] = json.loads(item.pop("domains_json") or "[]")
+    item["suppressed_by"] = json.loads(item.pop("suppressed_by_json") or "[]")
+    item["disconfirmation_check"] = json.loads(
+        item.pop("disconfirmation_check_json") or "{}"
+    )
+    item["synthetic"] = bool(item.get("synthetic"))
+    return item
+
+
+def replace_context_alerts(
+    dataset: str,
+    alerts: Iterable[dict[str, Any]],
+    now: datetime | None = None,
+) -> int:
+    now = now or utcnow()
+    created = to_iso(now)
+    count = 0
+    with closing(_connect()) as conn:
+        conn.execute("DELETE FROM context_alerts WHERE dataset = ?", (dataset,))
+        for alert in alerts:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO context_alerts (
+                    dataset, alert_id, timestamp, lat, lon, trigger_sources_json,
+                    domains_json, suppressed_by_json, coverage_status, confidence_score,
+                    notice_status, disconfirmation_check_json, summary, status,
+                    anchor_observation_id, created_at, synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset,
+                    str(alert["alert_id"]),
+                    str(alert["timestamp"]),
+                    float(alert["lat"]) if alert.get("lat") is not None else None,
+                    float(alert["lon"]) if alert.get("lon") is not None else None,
+                    json.dumps(alert.get("trigger_sources") or [], ensure_ascii=False),
+                    json.dumps(alert.get("domains") or [], ensure_ascii=False),
+                    json.dumps(alert.get("suppressed_by") or [], ensure_ascii=False),
+                    str(alert.get("coverage_status") or "unknown"),
+                    int(alert.get("confidence_score") or 0),
+                    str(alert.get("notice_status") or "unannounced"),
+                    json.dumps(
+                        alert.get("disconfirmation_check") or {},
+                        ensure_ascii=False,
+                        default=str,
+                    ),
+                    str(alert.get("summary") or ""),
+                    str(alert.get("status") or "suppressed"),
+                    str(alert.get("anchor_observation_id") or ""),
+                    created,
+                    int(bool(alert.get("synthetic"))),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_context_alerts(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM context_alerts WHERE dataset = ? "
+            "ORDER BY CASE status WHEN 'promoted' THEN 0 ELSE 1 END, "
+            "confidence_score DESC, timestamp DESC",
+            (dataset,),
+        ).fetchall()
+    return [_context_alert_from_row(row) for row in rows]

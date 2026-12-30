@@ -16,7 +16,7 @@ Strict limits: **$0 public radar and weather feeds only**. No paid API key, no r
 - `backend/config.py`: two new source catalog rows (`nexrad_level2`, `nws_alerts`).
 - `backend/ingest.py`: logs radar and NWS rows, runs Part 8 analysis after each live run, and returns `radar_observations_logged`, `radar_alerts`, and `radar_suppressed`.
 - `GET /api/part8?mode=demo|live` and a **Part 8** tab in the mobile console.
-- Version is `0.8.0`; the Part 8 payload `version_tag` is `v0.8`.
+- Version is `0.9.0`; the Part 8 payload `version_tag` is `v0.8`.
 
 ## Data sources and cadence
 
@@ -31,7 +31,7 @@ Strict limits: **$0 public radar and weather feeds only**. No paid API key, no r
 | Module | Domain(s) | Free inputs | Rule |
 |---|---|---|---|
 | 1. Dual-Polarization Filter | `radar` | NEXRAD Level II REF and RHO blocks; NWS active alerts | Parse radials from the first bzip2 blocks. Flag a gate when reflectivity >= 20 dBZ and CC < 0.80. The station must have fresh NWS context with no active precipitation or storm alert. Missing context older than 90 minutes fails closed. |
-| 2. Cross-Domain Fusion | `air`, `thermal`, `news` | OpenSky and adsb.fi flight slots (stubs); NASA FIRMS and GDELT DOC 2.0 (reused); synthetic demo context | Cross-reference flagged returns within 50 km and 60 minutes against military or diverted flights, thermal hotspots, and GDELT alerts. Promote only when 2 or more independent domains and 2 or more sources align. |
+| 2. Cross-Domain Fusion | `air`, `thermal`, `news` | OpenSky and adsb.fi flight connectors (wired); NASA FIRMS and GDELT DOC 2.0 (reused); synthetic demo context | Cross-reference flagged returns within 50 km and 60 minutes against military or diverted flights, thermal hotspots, and GDELT alerts. Promote only when 2 or more independent domains and 2 or more sources align. |
 
 The parser reads the 24-byte `AR2V` Archive II header, decompresses bzip2 blocks, walks CTM messages, and reads type-31 radials. It extracts `REF` and `RHO` blocks, decodes raw gate values with each block's scale and offset, skips raw 0 (missing) and raw 1 (range folded), and maps RHO to REF by range. Flagged gates are converted to lat/lon using the radar site, azimuth, and gate range. The scan records the minimum CC, maximum flagged reflectivity, flagged gate count, and peak scan reflectivity.
 
@@ -46,15 +46,15 @@ The parser reads the 24-byte `AR2V` Archive II header, decompresses bzip2 blocks
 
 ## Source register (7 rows)
 
-- **Wired (2):** `nexrad_level2`, `nws_alerts`.
+- **Wired (4):** `nexrad_level2`, `nws_alerts`, `opensky`, `adsb_fi`.
 - **Reused (2):** `firms_viirs`, `gdelt_doc` (Part 1 events within 50 km / 60 min; GDELT is AOI-scoped by time only).
-- **Stubs (2):** `opensky`, `adsb_fi`. Stubs send no request.
+- **Stubs (0).**
 - **Demo (1):** `demo_synthetic`, synthetic-only rows in the `demo` dataset.
 - Every row has `cost_usd = 0` and `waveform_free = true`.
 
 ### Provider policies
 
-Part 8 adds two Part 6 REST policies (`nexrad_level2` at 30 requests / 1,800 s and `nws_api` at 20 requests / 1,800 s). Part 6 now has **26 provider policies**: **19 active REST** and **7 bulk/delta**. Ten live connectors use the guard across 9 wired policy rows; the other 17 policy rows remain configuration for future adapters.
+Part 8 adds two Part 6 REST policies (`nexrad_level2` at 30 requests / 1,800 s and `nws_api` at 20 requests / 1,800 s). Part 6 now has **26 provider policies**: **19 active REST** and **7 bulk/delta**. Twelve live connectors use the guard across 11 wired policy rows; the other 15 policy rows remain configuration for future adapters.
 
 ## Data schema
 
@@ -78,12 +78,12 @@ The **Part 8** tab shows the hero summary, gaps, mobile dashboard alerts with th
 
 ## Tests
 
-`tests/test_part8.py` has 12 tests: config/guardrails/version, dual-pol filter and weather gate fail-closed behaviour, 50 km / 60 min alignment and promotion, active or missing weather suppression, NWS normalizer and guarded connector cache with User-Agent, Archive II parser thresholds, NEXRAD unsigned S3 guarded connector cache, radar/Part 7 logging isolation, demo cases, API/demo/live/delete, deterministic demo seed, and military/diverted flight filtering. Full suite: **105 passed**.
+`tests/test_part8.py` has 12 tests: config/guardrails/version, dual-pol filter and weather gate fail-closed behaviour, 50 km / 60 min alignment and promotion, active or missing weather suppression, NWS normalizer and guarded connector cache with User-Agent, Archive II parser thresholds, NEXRAD unsigned S3 guarded connector cache, radar/Part 7 logging isolation, demo cases, API/demo/live/delete, deterministic demo seed, and military/diverted flight filtering. Full suite: **112 passed**.
 
 ## Limits and honest gaps
 
 - **NEXRAD covers CONUS only.** The four target stations are US range, port, and airfield sites. The Strait of Hormuz has no NEXRAD coverage.
-- **OpenSky and adsb.fi flight adapters are stubs.** The fusion engine accepts military or diverted flight events when present, but no live flight feed is polled. Demo covers the air domain with a synthetic flight row.
+- **OpenSky and adsb.fi are live flight connectors.** They report only contacts flagged as possible military (database flag or callsign heuristic) or emergency-squawk/emergency-state aircraft, within 50 km / 60 min of a radar return. A contact is a collection cue, not a confirmed diversion or mission. Demo covers the air domain with a synthetic flight row.
 - **GDELT has no point geometry.** The PIR GDELT query is Hormuz-scoped, so a GDELT row does not align with CONUS radar stations. Any GDELT match is AOI-scoped by time only.
 - **Weather context is an alert-name gate.** Active precipitation and storm keywords suppress a candidate. Clear NWS context is not proof that no rain exists.
 - **One radar station cannot triangulate a return.** Lat/lon is derived from site, azimuth, and gate range; it is not a multi-radar fix.

@@ -154,6 +154,7 @@ def get_part8(mode: str = "demo", *, now: datetime | None = None) -> dict[str, A
                 seed_demo_if_needed(force=True, now=now)
             seed_part8_demo_if_needed(now, force=True)
     analysis = run_part8_analysis(mode, now=now)
+    events = analysis.get("events") or []
     observations = sorted(
         analysis["raw_observations"],
         key=lambda row: row.get("observed_at") or "",
@@ -184,7 +185,7 @@ def get_part8(mode: str = "demo", *, now: datetime | None = None) -> dict[str, A
         "observations_total": len(observations),
         "radar_scans": len(radar_rows),
         "weather_context_rows": len(weather_rows),
-        "context_signals": len(context_rows),
+        "context_signals": len(analysis.get("signals") or []),
         "flagged_scans": len(flagged),
         "candidates": len(alerts) + len(suppressed),
         "promoted_alerts": len(alerts),
@@ -220,8 +221,8 @@ def get_part8(mode: str = "demo", *, now: datetime | None = None) -> dict[str, A
             "and synthetic flight domains."
         )
         gaps.append(
-            "OpenSky and adsb.fi flight-diversion adapters are stubs. Demo covers the air "
-            "domain with a synthetic flight row."
+            "Local GNSS remains out of scope for Part 8. OpenSky and adsb.fi flight connectors "
+            "are live in live mode; demo covers the air domain with a synthetic flight row."
         )
     else:
         if not observations:
@@ -244,10 +245,11 @@ def get_part8(mode: str = "demo", *, now: datetime | None = None) -> dict[str, A
                 "Flagged radar scans have active or missing NWS weather context. "
                 "Candidates are suppressed by the weather gate."
             )
-        if not any(row.get("synthetic") is False for row in context_rows):
+        if not any(event.get("category") == "air" for event in events):
             gaps.append(
-                "No live air-domain observation or flight-diversion adapter is wired. OpenSky and "
-                "adsb.fi remain Part 6 policy stubs; thermal and news context reuse Part 1 events."
+                "No live military or emergency-squawk flight contact is stored near a radar "
+                "station or inside the PIR AOI yet. OpenSky and adsb.fi are wired and report "
+                "only flagged contacts; thermal and news context reuse Part 1 events."
             )
         gaps.append(
             "NEXRAD covers CONUS only. The Strait of Hormuz has no NEXRAD coverage; the four "

@@ -14,6 +14,14 @@ from ..normalize import haversine_km, in_bbox, utcnow
 from .base import ConnectorResult
 
 UTC = timezone.utc
+# Public global 24h CSV for NOAA-20 VIIRS. The Suomi NPP CSV path can be a
+# header-only file, while this path carries real rows without a key. Poll it
+# with a 6-hour client TTL because the file is about 6-7 MB.
+FIRMS_KEYLESS_CSV_URL = (
+    "https://firms.modaps.eosdis.nasa.gov/data/active_fire/"
+    "noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_24h.csv"
+)
+FIRMS_KEYLESS_TTL_SECONDS = 6 * 3600
 
 
 def _parse_observation(row: dict[str, str]) -> tuple[datetime, float, float, float, str, str] | None:
@@ -130,37 +138,44 @@ def normalize_firms_csv(csv_text: str, now: datetime | None = None) -> list[Norm
 
 def fetch_firms(client: HttpClient, now: datetime | None = None) -> ConnectorResult:
     now = now or utcnow()
-    if not FIRMS_MAP_KEY:
-        return ConnectorResult(
-            status="skipped",
-            message=(
-                "FIRMS_MAP_KEY is not set, so the thermal layer is unavailable. "
-                "Request a free key at https://firms.modaps.eosdis.nasa.gov/api/map_key/."
-            ),
+    keyless = not FIRMS_MAP_KEY
+    if keyless:
+        url = FIRMS_KEYLESS_CSV_URL
+        ttl_seconds = FIRMS_KEYLESS_TTL_SECONDS
+    else:
+        bbox = PIR["bbox"]
+        area = f"{bbox['west']},{bbox['south']},{bbox['east']},{bbox['north']}"
+        url = (
+            "https://firms.modaps.eosdis.nasa.gov/api/area/csv/"
+            f"{FIRMS_MAP_KEY}/VIIRS_SNPP_NRT/{area}/1"
         )
-    bbox = PIR["bbox"]
-    area = f"{bbox['west']},{bbox['south']},{bbox['east']},{bbox['north']}"
-    url = (
-        "https://firms.modaps.eosdis.nasa.gov/api/area/csv/"
-        f"{FIRMS_MAP_KEY}/VIIRS_SNPP_NRT/{area}/1"
-    )
-    response = client.fetch_with_guard("firms_viirs", url, None, 1800)
+        ttl_seconds = 1800
+    response = client.fetch_with_guard("firms_viirs", url, None, ttl_seconds)
     if response.status_code >= 400:
         detail = " ".join(response.text.split())[:180]
-        return ConnectorResult(
-            status="error",
-            message=f"FIRMS returned HTTP {response.status_code}: {detail}",
-        )
+        message = f"FIRMS returned HTTP {response.status_code}: {detail}"
+        if keyless:
+            message += (
+                " The keyless NOAA-20 global 24h CSV failed. A free FIRMS_MAP_KEY "
+                "can use the smaller area query."
+            )
+        return ConnectorResult(status="error", message=message)
     if "Invalid MAP_KEY" in response.text:
         return ConnectorResult(status="error", message="FIRMS rejected MAP_KEY as invalid.")
     events = normalize_firms_csv(response.text, now)
     if not events:
-        return ConnectorResult(
-            status="empty", message="FIRMS returned no VIIRS hotspots inside the AOI."
-        )
+        message = "FIRMS returned no VIIRS hotspots inside the AOI lookback."
+        if keyless:
+            message += " Source: keyless NOAA-20 global 24h CSV fallback."
+        return ConnectorResult(status="empty", message=message)
+    message = f"{len(events)} thermal cluster(s) after 20 km / 2 h grouping"
+    if keyless:
+        message += " from the keyless NOAA-20 global 24h CSV fallback."
+    else:
+        message += "."
     return ConnectorResult(
         status="ok",
-        message=f"{len(events)} thermal cluster(s) after 20 km / 2 h grouping.",
+        message=message,
         events=events,
         fetched=len(events),
     )

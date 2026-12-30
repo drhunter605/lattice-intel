@@ -33,6 +33,7 @@ from .normalize import (
     from_iso,
     haversine_km,
     humanize_age,
+    in_bbox,
     nearest_place,
     to_iso,
     utcnow,
@@ -133,14 +134,24 @@ def _attach_context(
     clusters: list[list[dict[str, Any]]],
     context_events: list[dict[str, Any]],
     window_hours: float,
+    aoi: dict[str, Any] | None = None,
 ) -> dict[int, list[dict[str, Any]]]:
-    """Attach AOI-scoped feeds to the nearest eligible point cluster in time."""
+    """Attach AOI-scoped feeds to the nearest eligible in-AOI point cluster in time."""
+    aoi = aoi or PIR
     attached: dict[int, list[dict[str, Any]]] = {i: [] for i in range(len(clusters))}
     window_seconds = window_hours * 3600
     for event in sorted(context_events, key=lambda e: e["observed_at"], reverse=True):
         best_index = None
         best_gap = None
         for index, cluster in enumerate(clusters):
+            # AOI-scoped feeds describe the PIR AOI only. They must not
+            # corroborate point clusters outside the AOI (for example a
+            # CONUS radar-station flight contact).
+            if not any(
+                in_bbox(item.get("lat"), item.get("lon"), aoi.get("bbox"))
+                for item in cluster
+            ):
+                continue
             reference_time = max(item["observed_at"] for item in cluster)
             gap = abs((event["observed_at"] - reference_time).total_seconds())
             if gap > window_seconds:
@@ -176,6 +187,13 @@ def _make_alert(
     lat = sum(event["lat"] for event in point_events) / len(point_events)
     lon = sum(event["lon"] for event in point_events) / len(point_events)
     location_name = nearest_place(lat, lon)
+    if not in_bbox(lat, lon, aoi.get("bbox")):
+        labels = [
+            str(event.get("location_name") or "").strip()
+            for event in point_events
+        ]
+        labels = [label for label in labels if label]
+        location_name = labels[0] if labels else f"Outside PIR AOI ({lat:.2f}, {lon:.2f})"
 
     # Score ingredients.
     category_weights = {c: _category_weight(c, aoi) for c in categories}
@@ -469,7 +487,7 @@ def build_alerts_from_events(
     clusters = _cluster_points(
         point_events, aoi, float(aoi["radius_km"]), float(aoi["window_hours"])
     )
-    attached = _attach_context(clusters, context_events, float(aoi["window_hours"]))
+    attached = _attach_context(clusters, context_events, float(aoi["window_hours"]), aoi)
     alerts = [
         _make_alert(cluster, attached[index], now, aoi)
         for index, cluster in enumerate(clusters)

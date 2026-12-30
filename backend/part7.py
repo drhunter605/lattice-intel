@@ -264,8 +264,8 @@ def get_part7(mode: str = "demo", *, now: datetime | None = None) -> dict[str, A
             "flight and AIS signals. Live mode never mixes demo rows."
         )
         gaps.append(
-            "Local GNSS ionospheric summaries (IGS/EPOS) and flight-diversion adapters "
-            "(OpenSky/adsb.fi) are stubs. Demo covers those slots with synthetic readings."
+            "Local GNSS ionospheric summaries (IGS/EPOS) remain a stub. OpenSky and adsb.fi "
+            "flight connectors are live; demo covers the air and GNSS slots with synthetic readings."
         )
     else:
         if not observations:
@@ -282,8 +282,9 @@ def get_part7(mode: str = "demo", *, now: datetime | None = None) -> dict[str, A
             event.get("category") == "air" for event in list_events(mode, since_hours=ALERT_LOOKBACK_HOURS, now=now)
         ):
             gaps.append(
-                "No flight-diversion adapter is wired. OpenSky and adsb.fi remain Part 6 policy "
-                "stubs; the fusion engine accepts their observations when added."
+                "No live military, emergency-squawk, or flight-diversion signal is stored yet. "
+                "OpenSky and adsb.fi are wired and report only flagged contacts; no contact "
+                "has matched the current AOI or station zones."
             )
         if not list_ais_anomalies(mode):
             gaps.append(

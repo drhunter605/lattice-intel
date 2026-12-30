@@ -37,7 +37,7 @@ NEXRAD_MAX_RADIALS = 360
 NWS_ALERTS_ENDPOINT = "https://api.weather.gov/alerts/active"
 NWS_API_URL = "https://www.weather.gov/documentation/services-web-api"
 NWS_USER_AGENT = (
-    "LATTICE-OSINT/0.8 (public-data research prototype; contact: lattice@example.invalid)"
+    "LATTICE-OSINT/0.9 (public-data research prototype; contact: lattice@example.invalid)"
 )
 NWS_PRECIPITATION_KEYWORDS = (
     "flood",
@@ -126,9 +126,9 @@ MODULES: list[dict[str, object]] = [
         "domains": ["air", "thermal", "news"],
         "question": "Do at least two independent domains align within 50 km and 60 minutes?",
         "rule": (
-            "Cross-reference each flagged radar return against military or diverted "
-            "flights (OpenSky/adsb.fi slot), NASA FIRMS thermal hotspots, and GDELT "
-            "alerts within 50 km and 60 minutes. Promote only when 2 or more "
+            "Cross-reference each flagged radar return against live OpenSky/adsb.fi "
+            "military or emergency-squawk flight contacts, NASA FIRMS thermal hotspots, "
+            "and GDELT alerts within 50 km and 60 minutes. Promote only when 2 or more "
             "independent domains and 2 or more sources align."
         ),
         "sources": ["opensky", "adsb_fi", "firms_viirs", "gdelt_doc", "demo_synthetic"],
@@ -188,30 +188,35 @@ PROXY_SOURCES: list[dict[str, object]] = [
     },
     {
         "id": "opensky",
-        "name": "OpenSky Network flight slot",
+        "name": "OpenSky Network flight states",
         "module": "cross_domain",
         "domain": "air",
-        "status": "stub",
+        "status": "wired",
         "cost_usd": 0,
-        "access": "Free anonymous/registered API; Part 6 REST policy already exists",
+        "access": "Keyless anonymous OpenSky states API; polled every 30 min through fetch_with_guard over the PIR AOI and four radar station boxes",
         "license": "Non-commercial; verify OpenSky terms",
         "waveform_free": True,
         "note": (
-            "Stub only; no military or diverted-flight adapter is wired in v0.8. "
-            "Air event signals are accepted by the fusion engine when present."
+            "Live flight connector. Reports possible military or emergency-squawk "
+            "contacts near radar stations; these are collection cues, not confirmed "
+            "diversions."
         ),
     },
     {
         "id": "adsb_fi",
-        "name": "adsb.fi flight slot",
+        "name": "adsb.fi aircraft states",
         "module": "cross_domain",
         "domain": "air",
-        "status": "stub",
+        "status": "wired",
         "cost_usd": 0,
-        "access": "Free keyless API; personal non-commercial use; Part 6 REST policy already exists",
+        "access": "Keyless adsb.fi v2 API; polled every 30 min through fetch_with_guard around the PIR AOI and four radar stations; personal non-commercial use",
         "license": "Personal, non-commercial; verify terms",
         "waveform_free": True,
-        "note": "Stub only; no flight adapter is wired in v0.8.",
+        "note": (
+            "Live flight connector. Flags the adsb.fi military database bit, "
+            "military-style callsign prefixes, emergency states, and emergency squawks. "
+            "Personal non-commercial use only."
+        ),
     },
     {
         "id": "firms_viirs",

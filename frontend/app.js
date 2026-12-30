@@ -47,6 +47,10 @@
     part8Mode: null,
     part8Loading: false,
     part8Error: null,
+    part9: null,
+    part9Mode: null,
+    part9Loading: false,
+    part9Error: null,
     layers: { alerts: true, thermal: true, seismic: true, news: true, outage: true, aoi: true, places: true },
     layerPanelOpen: false,
     toastTimer: null,
@@ -2395,6 +2399,276 @@
     }
   }
 
+  function p9Tone(status) {
+    if (['promoted', 'pass', 'ok', 'wired', 'reused', 'clear', 'satellite_overhead', 'overhead'].includes(status)) return 'acid';
+    if (['suppressed', 'fail', 'active', 'unknown', 'stub', 'pass_scheduled', 'scheduled_warned'].includes(status)) return 'amber';
+    return 'idle';
+  }
+
+  function p9DomainLabel(p, id) {
+    const meta = (p && p.domains) || {};
+    return (meta[id] && meta[id].label) || id;
+  }
+
+  function p9When(value) {
+    if (!value) return '—';
+    return fmtDayTime(value);
+  }
+
+  function p9Checks(alert) {
+    if (Array.isArray(alert.disconfirmation_check)) return alert.disconfirmation_check;
+    return (alert.disconfirmation_check && alert.disconfirmation_check.checks) || [];
+  }
+
+  function part9HeroHtml(p) {
+    const s = p.summary || {};
+    const stats = [
+      [s.promoted_alerts ?? 0, 'Promoted alerts'],
+      [s.suppressed_alerts ?? 0, 'Suppressed'],
+      [s.lightning_suppressed ?? 0, 'Lightning-filtered'],
+      [s.flagged_triggers ?? 0, 'Flagged triggers'],
+      [s.wired_sources ?? 0, 'Wired sources'],
+    ];
+    return `<header class="hub-hero">
+      <div class="hub-hero-main">
+        <span class="eyebrow">PART 9 / DIGITAL HEARTBEATS, LEADING INDICATORS &amp; ENVIRONMENTAL FILTERS / ${p.mode === 'demo' ? 'DEMO VIEW' : 'LIVE LOCAL STATE'}</span>
+        <h1>Heartbeats. Notices. <em>Two domains or it stays noise.</em></h1>
+        <p>Strictly $0 public feeds at a 30-minute guarded cadence: IODA outage summaries, FAA TFR notices, NGA MSI warnings, Open-Meteo air-quality and lightning-potential proxies, and CelesTrak GP passes with 6-hour caches. Outage and air-quality readings flag at 2.5 sigma below or above a rolling 30-day baseline. Lightning within 50 km / 30 minutes and active notices suppress matching cues. Promotion needs 2 or more independent domains within 50 km / 60 minutes.</p>
+      </div>
+      <div class="hub-hero-stats">${stats.map(([value, label]) => `<div class="hub-stat"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join('')}</div>
+    </header>`;
+  }
+
+  function part9AlertCardHtml(p, alert) {
+    const checks = p9Checks(alert);
+    const contributors = alert.contributors || [];
+    const checkRows = checks.map((row) => {
+      const tone = row.pass === false ? 'is-fail' : row.pass === true ? 'is-pass' : 'is-na';
+      const label = row.pass === false ? 'FAIL' : row.pass === true ? 'PASS' : 'N/A';
+      return `<li class="p7-check ${tone}"><b>${label}</b><span><strong>${esc(row.label)}</strong> ${esc(row.detail)}</span></li>`;
+    }).join('');
+    const contributorRows = contributors.map((c) => {
+      const bits = [p9DomainLabel(p, c.domain), c.metric, c.value != null ? `${c.value}${c.unit ? ` ${c.unit}` : ''}` : '', c.distance_km != null ? `${c.distance_km} km` : '', c.time_gap_minutes != null ? `${c.time_gap_minutes} min` : '', c.spatial_alignment === 'aoi_time_only' ? 'AOI time only' : ''].filter(Boolean);
+      return `<div><strong>${esc(c.source)}</strong><span>${esc(bits.join(' · '))}${c.synthetic ? ' · synthetic' : ''}</span></div>`;
+    }).join('');
+    return `<article class="p7-alert">
+      <div class="p7-alert-head">
+        <div><span class="eyebrow">MOBILE DASHBOARD ALERT / ${esc((alert.domains || []).length)} INDEPENDENT DOMAINS</span><h3>${esc(alert.summary)}</h3></div>
+        <div class="p7-score"><strong>${esc(alert.confidence_score)}</strong><span>confidence</span></div>
+      </div>
+      <div class="p7-tuple p8-tuple">
+        <div><span>timestamp</span><b>${esc(p9When(alert.timestamp))}</b></div>
+        <div><span>lat / lon</span><b>${esc(Number(alert.lat).toFixed(3))}, ${esc(Number(alert.lon).toFixed(3))}</b></div>
+        <div><span>trigger_sources</span><b>${esc((alert.trigger_sources || []).join(', '))}</b></div>
+        <div><span>suppressed_by</span><b>${esc((alert.suppressed_by || []).join(', ') || 'none')}</b></div>
+        <div><span>coverage_status</span><b>${esc(alert.coverage_status)}</b></div>
+        <div><span>confidence_score</span><b>${esc(alert.confidence_score)}</b></div>
+      </div>
+      <div class="p7-sources"><span class="p7-label">notice_status</span>${hubChip(alert.notice_status || 'unannounced', p9Tone(alert.notice_status) === 'idle' ? 'idle' : p9Tone(alert.notice_status))}<span class="p5-key">${esc(alert.trigger_metric)} ${esc(alert.trigger_value)} ${esc(alert.trigger_unit || '')}</span><span class="p5-key">${esc(alert.baseline_mode || 'static')} baseline · z ${esc(alert.z_score ?? 'n/a')}</span></div>
+      <div class="p7-domainrow">${(alert.domains || []).map((domain) => hubChip(p9DomainLabel(p, domain), 'idle')).join('')}</div>
+      <p class="hub-note">${esc(alert.coverage_detail || '')}</p>
+      <div class="p7-contributors">${contributorRows}</div>
+      <details class="hub-details"><summary>Disconfirmation check (${checks.length})</summary><ul class="p7-checks">${checkRows}</ul></details>
+    </article>`;
+  }
+
+  function part9AlertsHtml(p) {
+    const alerts = p.alerts || [];
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">MOBILE DASHBOARD ALERTS / PROMOTED ≥ 2 DOMAINS</span><h2>${esc(alerts.length)} promoted cue(s)</h2></div>${hubChip(`${esc(p.summary?.promoted_alerts ?? 0)} PROMOTED`, alerts.length ? 'acid' : 'idle')}</div>
+      <p class="hub-note">Output tuple: <code>(timestamp, lat/lon, trigger_sources, suppressed_by, coverage_status, confidence_score)</code>. A baseline deviation is a lead, not confirmation of an outage, release, or attack.</p>
+      ${alerts.length ? `<div class="p7-alert-list">${alerts.map((alert) => part9AlertCardHtml(p, alert)).join('')}</div>` : '<div class="hub-empty-inline">No promoted alert meets the 2-domain rule yet. Single-domain, lightning-suppressed, and active-notice candidates stay below.</div>'}
+    </article>`;
+  }
+
+  function part9SuppressedHtml(p) {
+    const rows = p.suppressed || [];
+    const body = rows.map((alert) => `<div class="p7-suppressed-item">
+      <div><strong>${esc(alert.location_name || alert.location_id)} · ${esc(alert.trigger_metric)} ${esc(alert.trigger_value)} ${esc(alert.trigger_unit || '')}</strong><span>${esc(p9When(alert.timestamp))} · ${esc(Number(alert.lat).toFixed(3))}, ${esc(Number(alert.lon).toFixed(3))} · score ${esc(alert.confidence_score)} · coverage ${esc(alert.coverage_status)}</span></div>
+      ${hubChip('SUPPRESSED', 'amber')}
+      <p>suppressed_by: ${esc((alert.suppressed_by || []).join(', '))} · notice_status: ${esc(alert.notice_status || 'unannounced')} · ${esc(alert.summary || '')}</p>
+    </div>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">SUPPRESSED CANDIDATES / NOT ON MOBILE DASHBOARD</span><h2>${esc(rows.length)} held candidate(s)</h2></div>${hubChip(`${esc(rows.length)} SUPPRESSED`, rows.length ? 'amber' : 'idle')}</div>
+      <p class="hub-note">A candidate is held when lightning proxy activity is within 50 km / 30 minutes, an active TFR/MSI notice covers it within 50 km / 60 minutes, or fewer than 2 independent domains and 2 sources align.</p>
+      ${rows.length ? `<div class="p7-suppressed">${body}</div>` : '<div class="hub-empty-inline">No suppressed candidates in the lookback window.</div>'}
+    </article>`;
+  }
+
+  function part9LocationsHtml(p) {
+    const rows = p.locations || [];
+    const body = rows.map((row) => {
+      const air = row.air_quality || {};
+      const airText = [
+        air.pm2_5 != null ? `PM2.5 ${air.pm2_5}` : '',
+        air.nitrogen_dioxide != null ? `NO2 ${air.nitrogen_dioxide}` : '',
+        air.sulphur_dioxide != null ? `SO2 ${air.sulphur_dioxide}` : '',
+      ].filter(Boolean).join(' · ') || '—';
+      return `<tr>
+        <td><strong>${esc(row.id)}</strong><span class="p6-sub">${esc(row.name)} · ${esc(row.kind || '')}</span></td>
+        <td>${esc(airText)}<span class="p6-sub">µg/m³ proxy</span></td>
+        <td>${row.lightning_active ? hubChip('ACTIVE', 'amber') : hubChip('clear', 'idle')}<span class="p6-sub">${esc(row.lightning_value ?? 0)} J/kg</span></td>
+        <td>${hubChip(row.coverage_status || 'unknown', p9Tone(row.coverage_status))}</td>
+        <td>${esc(row.active_notices ?? 0)}</td>
+        <td>${hubChip(row.latest_alert_status || 'clear', p9Tone(row.latest_alert_status))}${row.synthetic ? '<span class="p6-sub">synthetic</span>' : ''}</td>
+      </tr>`;
+    }).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">MONITORED LOCATIONS / PORTS, REFINERIES, RANGES, RADAR STATIONS</span><h2>${esc(rows.length)} points at 30-minute cadence</h2></div>${hubChip('50 KM / 30 MIN LIGHTNING FILTER', 'acid')}</div>
+      <p class="hub-note">Three PIR port/refinery points, the Strait of Hormuz center, and four CONUS range/port/airfield stations. A positive lightning-potential value or an active geolocated notice suppresses matching candidates. Satellite coverage separates “no satellite overhead” from “no thermal event detected”.</p>
+      ${rows.length ? `<div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Location</th><th>Air quality proxy</th><th>Lightning proxy</th><th>Coverage status</th><th>Notices</th><th>Latest alert</th></tr></thead><tbody>${body}</tbody></table></div>` : '<div class="hub-empty-inline">No monitored locations configured.</div>'}
+    </article>`;
+  }
+
+  function part9ModulesHtml(p) {
+    const modules = p.modules || [];
+    const cards = modules.map((m) => `<article class="p6-guard p7-module">
+      <div class="p4-item-head"><div><span class="hub-domain">MODULE ${pad2(m.number || 0)}</span><h3>${esc(m.name)}</h3><span class="p7-module-short">${esc(m.short || '')}</span></div>${hubChip((m.domains || []).join(' · '), 'idle')}</div>
+      <p>${esc(m.question || '')}</p>
+      <p>${esc(m.rule || '')}</p>
+      <div class="p7-module-foot"><span>${esc(m.output || '')}</span><div class="p5-keyrow">${(m.sources || []).map((s) => `<span class="p5-key">${esc(s)}</span>`).join('')}</div></div>
+    </article>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">FREE CONTEXT MODULES / HEARTBEATS + NOTICES + FILTERS</span><h2>Five proxies, then cross-domain fusion</h2></div>${hubChip('$0 PUBLIC FEEDS', 'acid')}</div>
+      <p class="hub-note">Every live poll uses the Part 6 <code>fetch_with_guard()</code> at 1,800 seconds with TTL + ETag cache. Orbital elements and notices use a 6-hour client TTL cache to keep Always Free CPU and bandwidth small.</p>
+      <div class="p7-modules p8-modules">${cards}</div>
+    </article>`;
+  }
+
+  function part9ThresholdsHtml(p) {
+    const t = p.thresholds || {};
+    const fields = p.alert_output_fields || [];
+    const schema = p.schema || {};
+    const rows = [
+      ['Sigma threshold', `> ${esc(t.sigma_threshold ?? 2.5)}σ from rolling baseline`],
+      ['Rolling baseline', `${esc(t.rolling_baseline_days ?? 30)} days; ${esc(t.min_baseline_days ?? 14)} distinct days before rolling`],
+      ['Lightning filter', `${esc(t.lightning_radius_km ?? 50)} km / ${esc(t.lightning_window_minutes ?? 30)} min`],
+      ['Alignment radius', `${esc(t.alignment_radius_km ?? 50)} km`],
+      ['Alignment window', `${esc(t.alignment_window_minutes ?? 60)} min`],
+      ['Independent domains', `≥ ${esc(t.min_independent_domains ?? 2)}`],
+      ['Corroborating sources', `≥ ${esc(t.min_corroborating_sources ?? 2)}`],
+      ['Guard cadence', `${esc(t.poll_interval_seconds ?? 1800)} s · TLE/notice cache ${esc(t.orbit_cache_seconds ?? 21600)} s`],
+    ];
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">THRESHOLDS &amp; OUTPUT TUPLE</span><h2>2.5 sigma. 50 km. 60 minutes.</h2></div>${hubChip('FILTERS FIRST', 'acid')}</div>
+      <div class="p6-kv">${rows.map(([label, value]) => `<div><span>${esc(label)}</span><b>${value}</b></div>`).join('')}</div>
+      <div class="p7-fieldrow">${fields.map((f) => `<span class="p5-key">${esc(f)}</span>`).join('')}</div>
+      <div class="p6-schema">${Object.entries(schema).map(([table, cols]) => `<div><strong>${esc(table)}</strong><span>${esc((cols || []).join(', '))}</span></div>`).join('')}</div>
+    </article>`;
+  }
+
+  function part9BaselinesHtml(p) {
+    const rows = p.baselines || [];
+    const body = rows.map((row) => `<tr>
+      <td><strong>${esc(row.location_id)}</strong><span class="p6-sub">${esc(row.location_name || '')}</span></td>
+      <td>${esc(row.metric)}<span class="p6-sub">${esc(row.unit || '')}</span></td>
+      <td>${esc(row.value)}</td>
+      <td>${row.baseline_mean != null ? esc(row.baseline_mean) : '—'}${row.baseline_std != null ? `<span class="p6-sub">σ ${esc(row.baseline_std)}</span>` : ''}</td>
+      <td>${esc(row.baseline_days ?? 0)} days<span class="p6-sub">${esc(row.baseline_samples ?? 0)} samples</span></td>
+      <td>${esc(row.z_score != null ? `${row.z_score}σ` : 'static')}</td>
+      <td>${hubChip(row.flagged ? 'FLAGGED' : 'IN RANGE', row.flagged ? 'amber' : 'idle')}</td>
+    </tr>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">ROLLING BASELINE CHECK / context_observations</span><h2>${esc(rows.length)} trigger metric(s) evaluated</h2></div>${hubChip(`${esc(p.summary?.rolling_baselines_ready ?? 0)} ROLLING · ${esc(p.summary?.static_baselines ?? 0)} STATIC`, 'idle')}</div>
+      <p class="hub-note">A trigger flags only when it deviates by more than 2.5 sigma from its rolling 30-day baseline. Until 14 distinct days accrue, the documented static thresholds apply and the row says “static”. Baseline rows older than 24 hours are used, so the current anomaly does not dilute its own baseline.</p>
+      ${rows.length ? `<div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Location</th><th>Metric</th><th>Value</th><th>Baseline</th><th>History</th><th>Z</th><th>State</th></tr></thead><tbody>${body}</tbody></table></div>` : '<div class="hub-empty-inline">No trigger readings yet. Live context rows are logged on each guarded cycle.</div>'}
+    </article>`;
+  }
+
+  function part9ObservationsHtml(p) {
+    const rows = (p.observations || []).slice(0, 60);
+    const body = rows.map((row) => {
+      const value = row.value != null ? `${row.value}${row.unit ? ` ${row.unit}` : ''}` : '—';
+      return `<tr>
+        <td>${esc(p9When(row.observed_at))}${row.synthetic ? '<span class="p6-sub">synthetic</span>' : ''}</td>
+        <td><strong>${esc(row.source || row.domain || 'context')}</strong><span class="p6-sub">${esc(row.domain || '')} · ${esc(row.kind || '')}</span></td>
+        <td>${esc(row.location_name || row.location_id || '—')}</td>
+        <td>${esc(row.metric || '—')}<span class="p6-sub">${esc(value)}</span></td>
+        <td><span class="p7-obs-title">${esc(row.title || row.summary || '')}</span></td>
+        <td>${hubChip(row.domain || 'context', 'idle')}</td>
+      </tr>`;
+    }).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">RECENT CONTEXT ROWS / context_observations</span><h2>Latest ${esc(rows.length)} of ${esc(p.summary?.observations_total ?? 0)}</h2></div>${hubChip(`${esc(p.summary?.flagged_triggers ?? 0)} FLAGGED TRIGGERS`, p.summary?.flagged_triggers ? 'amber' : 'idle')}</div>
+      <p class="hub-note">Outage, air-quality, lightning, notice, and satellite-pass readings are logged with source, domain, metric, value, location, observed time, and raw JSON. Live mode reads live connectors only; demo rows are synthetic and never mixed.</p>
+      ${rows.length ? `<div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Observed</th><th>Source / kind</th><th>Location</th><th>Metric / value</th><th>Title</th><th>Domain</th></tr></thead><tbody>${body}</tbody></table></div>` : '<div class="hub-empty-inline">No context observations yet. Use “Collect live” to poll the free feeds.</div>'}
+    </article>`;
+  }
+
+  function part9GuardrailsHtml(p) {
+    const rows = p.guardrails || [];
+    const body = rows.map((row, index) => `<article class="p6-guard"><div class="p4-item-head"><div><span class="hub-domain">RULE ${pad2(index + 1)}</span><h3>${esc(row.title)}</h3></div>${hubChip('ENFORCED', 'acid')}</div><p>${esc(row.rule)}</p></article>`).join('');
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">PART 9 GUARDRAILS / EVERY CANDIDATE</span><h2>${esc(rows.length)} rules before promotion</h2></div>${hubChip('$0 · NO WAVEFORM', 'acid')}</div>
+      <div class="p7-guards">${body}</div>
+    </article>`;
+  }
+
+  function part9SourcesHtml(p) {
+    const rows = p.sources || [];
+    const body = rows.map((row) => `<tr>
+      <td><strong>${esc(row.name)}</strong><span class="p6-sub">${esc(row.id)} · ${esc(row.module)}</span></td>
+      <td>${esc(p9DomainLabel(p, row.domain))}</td>
+      <td>${hubChip(row.status, p9Tone(row.status))}<span class="p6-sub">$${esc(row.cost_usd ?? 0)} · ${row.waveform_free ? 'no waveform' : 'waveform'}</span></td>
+      <td>${esc(row.access)}</td>
+      <td>${esc(row.license)}</td>
+      <td>${esc(row.note)}</td>
+    </tr>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">FREE CONTEXT SOURCE REGISTER / $0 ONLY</span><h2>${esc(rows.length)} sources, ${esc(p.summary?.wired_sources ?? 0)} wired, ${esc(p.summary?.stub_sources ?? 0)} stub</h2></div>${hubChip('NO PAID KEY / NO WAVEFORM', 'acid')}</div>
+      <p class="hub-note">Every live source is free or keyless and polled through the guard. Stubs send no request. Keyed slots (Cloudflare Radar, OpenAQ, Sentinel-5P TROPOMI) stay stubs until a free key is supplied. EPA AirNow uses keyless public hourly files. Demo rows are synthetic only.</p>
+      <div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Source</th><th>Domain</th><th>Status / cost</th><th>Access</th><th>Licence</th><th>Rule</th></tr></thead><tbody>${body}</tbody></table></div>
+    </article>`;
+  }
+
+  function renderPart9() {
+    const host = $('#part9-inner');
+    if (!host) return;
+    const p = state.part9 && state.part9.mode === state.mode ? state.part9 : null;
+    if (!p) {
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 9 / DIGITAL HEARTBEATS, LEADING INDICATORS &amp; ENVIRONMENTAL FILTERS</span><h2>${state.part9Error ? 'Part 9 request failed.' : 'Loading Part 9…'}</h2><p>${esc(state.part9Error || 'Reading outage summaries, notices, lightning proxies, satellite passes, air-quality baselines and fused alerts.')}</p>${state.part9Error ? `<button type="button" class="hub-btn" data-part9-retry>Retry</button> <button type="button" class="hub-btn" data-part9-demo>Open Demo</button>` : ''}</article>`;
+      return;
+    }
+    host.innerHTML = `${part9HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
+      ${part9AlertsHtml(p)}
+      ${part9SuppressedHtml(p)}
+      ${part9LocationsHtml(p)}
+      ${part9ModulesHtml(p)}
+      ${part9BaselinesHtml(p)}
+      ${part9ThresholdsHtml(p)}
+      ${part9ObservationsHtml(p)}
+      ${part9GuardrailsHtml(p)}
+      ${part9SourcesHtml(p)}
+    </div>`;
+  }
+
+  async function loadPart9(force = false) {
+    const mode = state.mode;
+    if (!force && state.part9 && state.part9Mode === mode) {
+      if (state.view === 'part9') renderPart9();
+      return;
+    }
+    state.part9Loading = true;
+    state.part9Error = null;
+    state.part9Mode = mode;
+    if (state.view === 'part9') renderPart9();
+    try {
+      const doc = await fetchJSON(`/api/part9?mode=${mode}`);
+      if (state.mode !== mode) return;
+      state.part9 = doc;
+      state.part9Mode = mode;
+    } catch (error) {
+      if (state.mode !== mode) return;
+      state.part9Error = error.message || 'Request failed';
+      state.part9 = null;
+    } finally {
+      if (state.mode === mode) {
+        state.part9Loading = false;
+        if (state.view === 'part9') renderPart9();
+      }
+    }
+  }
+
   function renderHub() {
     const host = $('#hub-inner');
     if (!host) return;
@@ -2779,6 +3053,7 @@
     if (state.view === 'part6' && state.part6 && state.part6.mode === state.mode) renderPart6();
     if (state.view === 'part7' && state.part7 && state.part7.mode === state.mode) renderPart7();
     if (state.view === 'part8' && state.part8 && state.part8.mode === state.mode) renderPart8();
+    if (state.view === 'part9' && state.part9 && state.part9.mode === state.mode) renderPart9();
   }
 
   function applyOverview(data, keepSelection = false) {
@@ -2876,6 +3151,9 @@
     state.part8 = null;
     state.part8Mode = null;
     state.part8Error = null;
+    state.part9 = null;
+    state.part9Mode = null;
+    state.part9Error = null;
     setLayerPanel(false);
     closeDetailRail();
     updateModeUI();
@@ -2889,6 +3167,7 @@
       if (state.view === 'part6') await loadPart6(true);
       if (state.view === 'part7') await loadPart7(true);
       if (state.view === 'part8') await loadPart8(true);
+      if (state.view === 'part9') await loadPart9(true);
     } catch (error) {
       state.mode = previous;
       state.selectedId = null;
@@ -2902,6 +3181,7 @@
       if (state.view === 'part6') loadPart6(true);
       if (state.view === 'part7') loadPart7(true);
       if (state.view === 'part8') loadPart8(true);
+      if (state.view === 'part9') loadPart9(true);
     }
   }
 
@@ -2937,6 +3217,9 @@
     state.part8 = null;
     state.part8Mode = null;
     state.part8Error = null;
+    state.part9 = null;
+    state.part9Mode = null;
+    state.part9Error = null;
     state.mode = 'live';
     setLayerPanel(false);
     closeDetailRail();
@@ -2963,6 +3246,7 @@
       if (state.view === 'part6') loadPart6(true);
       if (state.view === 'part7') loadPart7(true);
       if (state.view === 'part8') loadPart8(true);
+      if (state.view === 'part9') loadPart9(true);
     } catch (error) {
       state.mode = previousMode;
       state.selectedId = null;
@@ -2976,6 +3260,7 @@
       if (state.view === 'part6') loadPart6(true);
       if (state.view === 'part7') loadPart7(true);
       if (state.view === 'part8') loadPart8(true);
+      if (state.view === 'part9') loadPart9(true);
     } finally {
       state.collectRunning = false;
       workspace.classList.remove('is-busy');
@@ -2984,7 +3269,7 @@
   }
 
   function setView(view) {
-    if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'part5', 'part6', 'part7', 'part8', 'method'].includes(view)) return;
+    if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'part5', 'part6', 'part7', 'part8', 'part9', 'method'].includes(view)) return;
     state.view = view;
     $$('.view').forEach((section) => section.classList.toggle('is-active', section.id === `view-${view}`));
     $$('.nav-item').forEach((button) => {
@@ -3025,6 +3310,10 @@
       closeDetailRail();
       if (state.part8 && state.part8.mode === state.mode) renderPart8();
       loadPart8();
+    } else if (view === 'part9') {
+      closeDetailRail();
+      if (state.part9 && state.part9.mode === state.mode) renderPart9();
+      loadPart9();
     } else if (view === 'method') {
       renderMethod();
     } else if (view === 'cop' && map) {
@@ -3141,6 +3430,13 @@
       if (demo) setMode('demo');
     });
 
+    $('#part9-inner')?.addEventListener('click', (event) => {
+      const retry = event.target.closest('[data-part9-retry]');
+      if (retry) { loadPart9(true); return; }
+      const demo = event.target.closest('[data-part9-demo]');
+      if (demo) setMode('demo');
+    });
+
     $('#layers-btn')?.addEventListener('click', () => setLayerPanel(!state.layerPanelOpen));
     $('#layer-panel')?.addEventListener('click', (event) => {
       if (event.target.closest('[data-action="close-layers"]')) setLayerPanel(false);
@@ -3197,6 +3493,7 @@
       if (state.view === 'part6') await loadPart6();
       if (state.view === 'part7') await loadPart7();
       if (state.view === 'part8') await loadPart8();
+      if (state.view === 'part9') await loadPart9();
     } catch (error) {
       renderFatal(error);
       showToast(`Could not load overview: ${error.message}`, 'error', 8000);
