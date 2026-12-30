@@ -130,7 +130,7 @@ If a source is skipped, empty, late, or broken:
 - **30-minute REST baseline.** Active REST providers use `interval_seconds = 1800` or greater. The scheduler defaults to 1,800 seconds and floors lower values to 1,800. Bulk/delta policies use 86,400 seconds and are not on the REST loop.
 - **Cache and conditional re-checks.** Responses are stored in `http_guard_cache` keyed by `(provider, endpoint, params_hash)`. Within TTL, cached bytes are returned without network. Re-checks send `If-None-Match` and `If-Modified-Since`; HTTP 304 reuses stored bytes as a zero-payload cache hit. Attempt state in `http_guard_state` enforces cadence even after a failed non-retryable attempt.
 - **Token bucket and circuit breaker.** `api_usage_log` has `provider`, `window_start`, `req_count`, `last_429_at`, and `circuit_open_until`; counters persist across restarts. Every network attempt, including retries, consumes a token. On 429/5xx/transport failure the guard honors `Retry-After` or sleeps `base * 2^attempt + jitter`, up to 5 retries. After the failed loop, that provider is paused for 1,800 seconds; other providers continue. Health is logged to `ingest_health`.
-- **No new source is wired by Part 6.** Part 6 only paces the existing live connectors. Part 7 later adds three guarded free connectors and two REST policies; the other policy rows remain configuration for future adapters. Snapshot URL capture remains a manual evidence path with its own SSRF checks.
+- **No new source is wired by Part 6.** Part 6 only paces the existing live connectors. Part 7 later adds three guarded free connectors and two REST policies; Part 8 adds two more guarded free connectors and two REST policies; the other policy rows remain configuration for future adapters. Snapshot URL capture remains a manual evidence path with its own SSRF checks.
 
 ## 10f. Part 7 physical proxy handling additions
 
@@ -140,6 +140,16 @@ If a source is skipped, empty, late, or broken:
 - **Mundane-cause checks.** RF anomalies are held when global Kp >= 5 or Dst <= -50 nT, and fail closed when no fresh Kp/Dst context exists within 2 hours. Pressure spikes are held when weather-front context shows strong wind or precipitation. Shallow quakes in this tectonic AOI are weak corroboration and need another domain.
 - **Demo isolation.** Part 7 demo rows are synthetic and stored only in the `demo` dataset. Live never mixes demo rows. The base demo and Part 7 seed markers refresh together so the aligned demo cluster stays stable.
 - **Honest gaps.** Local GNSS/ionospheric summary (IGS/EPOS), OpenSky flight diversions, adsb.fi flight diversions, and live AIS polling remain stubs or empty reused tables. Open-Meteo pressure is model output, not a local barometer. GDELT matching is AOI-scoped and time-window only because GDELT has no point geometry. A promoted cue is a collection lead, not confirmation of an explosion, jamming, radar interference, or attack.
+
+## 10g. Part 8 radar proxy handling additions
+
+- **Strictly $0 public radar and weather.** Every Part 8 source has `cost_usd = 0` and `waveform_free = true`. NEXRAD Level II is read from the AWS Open Data archive bucket with unsigned HTTPS S3 requests (the `--no-sign-request` equivalent). NWS active alerts use `api.weather.gov` with a custom User-Agent. No paid API key or restricted data is ingested.
+- **Dual-polarization filter.** A radar gate is flagged only when reflectivity is at least 20 dBZ and the correlation coefficient (CC) is below 0.80, with at least one flagged gate. Only REF and RHO summaries from the first 8 bzip2 blocks and up to 360 radials are parsed per scan to keep Always Free CPU low.
+- **Weather gate fails closed.** An active NWS precipitation or storm alert suppresses the candidate. Missing NWS context or context older than 90 minutes also suppresses it. Clear alert context is not proof that no rain exists.
+- **Corroboration gate.** Single-source radar anomalies are suppressed. A candidate is promoted only when ≥2 independent domains and ≥2 sources align within 50 km and 60 min, and every disconfirmation check passes. The required alert output is `(timestamp, station_id, lat, lon, cc_value, reflectivity_dbz, corroborated_sources)`.
+- **NEXRAD covers CONUS only.** Target stations are `KVBX`, `KAKQ`, `KAMX`, and `KESX`. The Strait of Hormuz has no NEXRAD coverage. One radar station cannot triangulate a return; lat/lon is derived from site, azimuth, and gate range.
+- **Demo isolation.** Part 8 demo rows are synthetic and stored only in the `demo` dataset. Live never mixes demo rows. The base demo and Part 8 seed markers refresh together.
+- **Honest gaps.** OpenSky and adsb.fi flight adapters remain stubs. GDELT has no point geometry and its PIR query is Hormuz-scoped, so it does not align with CONUS stations. The archive bucket is polled instead of the chunks bucket. Low-CC returns are collection cues, not confirmation of chaff, smoke, fire, or an attack.
 
 ## 11. Analyst use
 

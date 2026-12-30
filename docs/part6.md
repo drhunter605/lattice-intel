@@ -1,6 +1,6 @@
 # Part 6: Rate limiting and the 30-minute cadence
 
-This page covers the **Part 6** build (v0.6), extended by Part 7. Part 6 adds one shared outbound HTTP guard, a 30-minute polling baseline for active REST APIs, a daily bulk/delta lane, persistent cache and token-bucket state, bounded retries, and a circuit breaker. Part 7 adds three guarded free connectors (`emsc_quake`, `open_meteo_pressure`, `swpc_dst`) and two REST policies, so the registry now has **24 provider policies** (17 REST, 7 bulk/delta).
+This page covers the **Part 6** build (v0.6), extended by Parts 7 and 8. Part 6 adds one shared outbound HTTP guard, a 30-minute polling baseline for active REST APIs, a daily bulk/delta lane, persistent cache and token-bucket state, bounded retries, and a circuit breaker. Part 7 adds three guarded free connectors (`emsc_quake`, `open_meteo_pressure`, `swpc_dst`) and two REST policies. Part 8 adds two guarded connectors (`nexrad_level2`, `nws_alerts`) and two REST policies (`nexrad_level2`, `nws_api`), so the registry now has **26 provider policies** (19 REST, 7 bulk/delta).
 
 ## What changed
 
@@ -57,7 +57,7 @@ All active REST providers in the Part 6 list use `interval_seconds = 1800`:
 | EMSC Seismic Portal | `emsc_quake` | **Wired** by Part 7; guarded; event summaries only, no waveforms |
 | Open-Meteo surface pressure | `open_meteo_pressure` | **Wired** by Part 7; guarded; keyless model pressure |
 
-Existing wired REST connectors also run at 1,800 seconds: USGS (`usgs_quake`), IODA (`ioda`), and NOAA SWPC Kp/Dst (`swpc_kp`). `swpc_dst` aliases the `swpc_kp` policy and does not add a separate row, so both Kp and Dst are polled at 1,800 seconds under that policy. That makes **17 REST policy rows** in total.
+Existing wired REST connectors also run at 1,800 seconds: USGS (`usgs_quake`), IODA (`ioda`), and NOAA SWPC Kp/Dst (`swpc_kp`). `swpc_dst` aliases the `swpc_kp` policy and does not add a separate row, so both Kp and Dst are polled at 1,800 seconds under that policy. Part 8 adds `nexrad_level2` (30 requests per 1,800 s) and `nws_api` (20 requests per 1,800 s). That makes **19 REST policy rows** in total.
 
 ### Bulk / delta feeds: once daily
 
@@ -71,7 +71,7 @@ Existing wired REST connectors also run at 1,800 seconds: USGS (`usgs_quake`), I
 | FAA Aircraft Registry | `faa_aircraft_registry` | 86,400 s |
 | CelesTrak catalog | `celestrak_catalog` | 86,400 s |
 
-That makes 7 bulk/delta policy rows and **24 provider policies** in total. Every policy has a valid token bucket: 5 to 30 requests per 1,800 seconds for REST, and 5 requests per 86,400 seconds for bulk/delta.
+That makes 7 bulk/delta policy rows and **26 provider policies** in total. Every policy has a valid token bucket: 5 to 30 requests per 1,800 seconds for REST, and 5 requests per 86,400 seconds for bulk/delta.
 
 ## Required code structure
 
@@ -82,9 +82,9 @@ That makes 7 bulk/delta policy rows and **24 provider policies** in total. Every
 | Part 6 payload | `backend/part6.py`: `get_part6(mode)` and provider rows merged with health, usage, and cache state. |
 | API | `GET /api/part6?mode=demo\|live`; invalid mode returns HTTP 422. |
 | Database | `backend/db.py`: `api_usage_log`, `ingest_health`, `http_guard_cache`, `http_guard_state` tables and helpers. |
-| Wired connectors | `backend/connectors/firms.py`, `usgs.py`, `emsc.py`, `gdelt.py`, `ioda.py`, `swpc.py`, `swpc_dst.py`, `baro.py` all call `fetch_with_guard`. |
+| Wired connectors | `backend/connectors/firms.py`, `usgs.py`, `emsc.py`, `gdelt.py`, `ioda.py`, `swpc.py`, `swpc_dst.py`, `baro.py`, `nexrad.py`, `nws.py` all call `fetch_with_guard`. |
 | Ingest and scheduler | `backend/ingest.py` creates one `HttpClient` per live job; `backend/scheduler.py` defaults and floors at 1,800 seconds. |
-| Frontend | **Part 6** tab shows guard rules, cadence, provider rules, 24-row provider table, usage log, health, cache, and schema. |
+| Frontend | **Part 6** tab shows guard rules, cadence, provider rules, 26-row provider table, usage log, health, cache, and schema. |
 | Tests | `tests/test_part6.py` has 12 tests for policies, fail-closed, cache/304, cadence, persistent bucket, Retry-After, backoff/circuit, schema, connector guard usage, SWPC through the guard, and API. `tests/test_part7.py` adds Part 7 connector/guard and proxy-fusion tests. |
 
 ### Response metadata
@@ -99,7 +99,7 @@ Blocked responses use HTTP 503 for `circuit_open` / `cadence_not_due` and HTTP 4
 
 ## 2026 status and limits
 
-- **Part 6 wires no new provider; Part 7 wires three.** Eight live connectors make network calls across 7 wired policy rows (SWPC Kp and Dst share one). The other 17 policy rows describe cadence and limits for future adapters; they are not polled.
+- **Part 6 wires no new provider; Part 7 wires three; Part 8 wires two.** Ten live connectors make network calls across 9 wired policy rows (SWPC Kp and Dst share one). The other 17 policy rows describe cadence and limits for future adapters; they are not polled.
 - Free-source quotas, provider terms, and practical rate limits were recorded from the Part 6 specification. They were **not independently verified** against provider sites. Adjust limits before wiring a new provider.
 - The cache stores response bytes and ETag/Last-Modified values in SQLite. Clear or rotate the cache if a provider's terms require it.
 - The guard paces and records calls; it does not grant a licence or make a source safe to use.

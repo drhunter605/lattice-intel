@@ -227,6 +227,38 @@ SOURCE_CATALOG = [
         ),
     },
     {
+        "id": "nexrad_level2",
+        "name": "NEXRAD Level II (AWS Open Data)",
+        "feed": "Archive bucket unidata-nexrad-level2",
+        "category": "other",
+        "role": "Dual-pol radar particulate proxy",
+        "status": "wired",
+        "auth": "None (unsigned S3 request, --no-sign-request equivalent)",
+        "cadence": "Poll 30 min",
+        "license": "NOAA open data via AWS Open Data",
+        "url": "https://registry.opendata.aws/noaa-nexrad/",
+        "note": (
+            "Part 8 radar proxy. Only REF and RHO summaries from the first bzip2 "
+            "blocks are parsed. The deprecated noaa-nexrad-level2 bucket is not used."
+        ),
+    },
+    {
+        "id": "nws_alerts",
+        "name": "NWS Context API",
+        "feed": "Active alerts by point (api.weather.gov)",
+        "category": "other",
+        "role": "Precipitation and storm weather filter",
+        "status": "wired",
+        "auth": "None; custom User-Agent required",
+        "cadence": "Poll 30 min",
+        "license": "NOAA public data",
+        "url": "https://www.weather.gov/documentation/services-web-api",
+        "note": (
+            "Part 8 weather gate. Active precipitation or storm alerts suppress radar "
+            "candidates; missing or stale context also suppresses them."
+        ),
+    },
+    {
         "id": "cloudflare_radar",
         "name": "Cloudflare Radar",
         "feed": "Traffic anomalies / DNS",

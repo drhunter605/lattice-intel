@@ -66,11 +66,13 @@ flowchart LR
 | Part 6 config and payload | `backend/part6_config.py`, `backend/part6.py` | 24 provider policies (17 REST, 7 bulk/delta), guardrail descriptions, schema map, and the `/api/part6` status payload merged with SQLite guard state. |
 | Part 7 config and connectors | `backend/part7_config.py`, `backend/connectors/emsc.py`, `baro.py`, `swpc_dst.py` | Proxy modules, domains, metrics, static thresholds, 12-source free register, 6 guardrails, schema map, and three guarded keyless connectors. |
 | Part 7 engine and payload | `backend/part7_engine.py`, `backend/part7.py`, `backend/part7_seed.py` | Rolling/static baseline evaluation, Kp/Dst and weather-front state, 50 km / 60 min fusion, disconfirmation checks, confidence score, alert output, synthetic demo seed, and `/api/part7` payload. |
+| Part 8 config and connectors | `backend/part8_config.py`, `backend/connectors/nexrad.py`, `nws.py` | Radar stations, dual-pol thresholds, 7-source free register, 6 guardrails, schema map, and two guarded keyless connectors for NEXRAD Level II and NWS alerts. |
+| Part 8 engine and payload | `backend/part8_engine.py`, `backend/part8.py`, `backend/part8_seed.py` | Dual-polarization filter, NWS weather gate, 50 km / 60 min cross-domain fusion, disconfirmation checks, confidence score, alert output, synthetic demo seed, and `/api/part8` payload. |
 | Snapshots | `backend/snapshots.py` | Capture supplied text or a public URL, hash bytes with SHA-256, store the BLOB, block non-public hosts and unsafe redirects, cap at 5 MB. |
 | Brief | `backend/brief.py` | Turn an overview into typed sections plus a Markdown rendition. |
 | Scheduler | `backend/scheduler.py` | Separate process. `--once` or an interval loop. |
 | API | `backend/main.py` | Read endpoints, synchronous ingest endpoint, and static frontend hosting. |
-| Frontend | `frontend/` | Leaflet map, layer controls, alert cards, evidence view, brief, Tradecraft view, Hub view, Part 4 view, Part 5 view, Part 6 view, Part 7 view, method view. |
+| Frontend | `frontend/` | Leaflet map, layer controls, alert cards, evidence view, brief, Tradecraft view, Hub view, Part 4 view, Part 5 view, Part 6 view, Part 7 view, Part 8 view, method view. |
 
 ## PIR-01
 
@@ -198,6 +200,8 @@ The hash is an eight-character SHA-1 prefix of the sorted member event IDs. It i
 | `environment_state` | Typed environmental state per dataset; `kp` holds the current Kp value, time, source, and message. |
 | `proxy_observations` | Part 7 proxy readings per dataset: module, domain, source, metric, value, unit, location, observed time, role, baseline statistics/mode, anomaly flag, raw JSON, synthetic flag. |
 | `proxy_alerts` | Part 7 candidates per dataset: timestamp, location, sources, domains, confidence score, disconfirmation check JSON, summary, status, anchor, z-score, created time, synthetic flag. |
+| `radar_observations` | Part 8 radar scans, NWS weather context, and synthetic demo signals per dataset: kind, station, location, CC, reflectivity, flagged gates, weather status/events, raw JSON, synthetic flag. |
+| `radar_alerts` | Part 8 candidates per dataset: timestamp, station, location, CC, reflectivity, corroborated sources, domains, confidence score, disconfirmation check JSON, summary, status, anchor, created time, synthetic flag. |
 
 SQLite runs in WAL mode. Live events older than seven days are pruned during each live run. Part 2 tables are never pruned automatically. The demo re-seed check also verifies that tradecraft rows exist, so a Part 1 database upgrades on startup.
 

@@ -1819,3 +1819,14 @@ a { color: inherit; }
   .p7-suppressed-item { grid-template-columns: 1fr; }
   .p7-suppressed-item .hub-chip { justify-self: start; }
 }
+
+/* Part 8: weather radar particulate and chaff proxy */
+.p8-modules { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.p8-tuple { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 960px) {
+  .p8-modules { grid-template-columns: 1fr; }
+  .p8-tuple { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .p8-tuple { grid-template-columns: 1fr; }
+}

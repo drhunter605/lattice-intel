@@ -19,6 +19,8 @@ from .connectors import (
     fetch_firms,
     fetch_gdelt,
     fetch_ioda,
+    fetch_nexrad_level2,
+    fetch_nws_alerts,
     fetch_swpc_dst,
     fetch_swpc_kp,
     fetch_usgs,
@@ -41,6 +43,7 @@ from .db import (
 from .normalize import from_iso, to_iso, utcnow
 from .ops import record_connector_ops
 from .part7 import log_connector_proxy_observations, run_part7_analysis
+from .part8 import log_connector_radar_observations, run_part8_analysis
 from .scoring import build_alerts_from_events
 from .seed import seed_demo_if_needed
 
@@ -53,6 +56,8 @@ CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] 
     ("swpc_kp", fetch_swpc_kp),
     ("swpc_dst", fetch_swpc_dst),
     ("baro_pressure", fetch_baro_pressure),
+    ("nexrad_level2", fetch_nexrad_level2),
+    ("nws_alerts", fetch_nws_alerts),
 ]
 
 def _rebuild_alerts(dataset: str, now: datetime) -> list[dict[str, Any]]:
@@ -68,6 +73,7 @@ def run_live_ingest() -> dict[str, Any]:
     now = utcnow()
     results: list[dict[str, Any]] = []
     proxy_logged = 0
+    radar_logged = 0
     with HttpClient() as client:
         for source, fetch in CONNECTORS:
             started = utcnow()
@@ -88,6 +94,12 @@ def run_live_ingest() -> dict[str, Any]:
                     proxy_logged += len(logged)
                 except Exception:
                     # Proxy logging must not stop the PIR event loop.
+                    pass
+                try:
+                    radar_rows = log_connector_radar_observations("live", source, result, now)
+                    radar_logged += len(radar_rows)
+                except Exception:
+                    # Radar logging must not stop the PIR event loop.
                     pass
             raw_observed_at: datetime | None = None
             if source == "swpc_kp" and result.status == "ok" and result.data:
@@ -154,6 +166,13 @@ def run_live_ingest() -> dict[str, Any]:
     except Exception:
         proxy_alerts = 0
         proxy_suppressed = 0
+    try:
+        part8_result = run_part8_analysis("live", now=now)
+        radar_alerts = len(part8_result["promoted_alerts"])
+        radar_suppressed = len(part8_result["suppressed_alerts"])
+    except Exception:
+        radar_alerts = 0
+        radar_suppressed = 0
     return {
         "finished_at": to_iso(utcnow()),
         "connectors": results,
@@ -163,6 +182,9 @@ def run_live_ingest() -> dict[str, Any]:
         "proxy_observations_logged": proxy_logged,
         "proxy_alerts": proxy_alerts,
         "proxy_suppressed": proxy_suppressed,
+        "radar_observations_logged": radar_logged,
+        "radar_alerts": radar_alerts,
+        "radar_suppressed": radar_suppressed,
     }
 
 
@@ -175,7 +197,7 @@ def _build_data_gaps(mode: str, runs: list[dict[str, Any]]) -> list[str]:
         )
         gaps.append(
             "Cloudflare Radar, adsb.lol, CelesTrak, Copernicus imagery, and ACLED/UCDP "
-            "are reference-only in v0.7 and are not in the PIR-01 trigger loop. "
+            "are reference-only in v0.8 and are not in the PIR-01 trigger loop. "
             "Outbound polls use the Part 6 guard at a 30-minute baseline."
         )
         return gaps

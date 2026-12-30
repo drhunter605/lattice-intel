@@ -449,5 +449,5 @@ def test_part5_api_demo_live_and_gaps():
     assert all(row["automated_polling"] is False for row in live["sources"])
     assert live["spine"]["reused_count"] == 6
     assert client.get("/api/part5?mode=invalid").status_code == 422
-    assert client.get("/api/health").json()["version"] == "0.7.0"
+    assert client.get("/api/health").json()["version"] == "0.8.0"
     assert client.get("/api/part4?mode=demo").json()["summary"]["register_total"] == 32

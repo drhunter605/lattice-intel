@@ -43,6 +43,10 @@
     part7Mode: null,
     part7Loading: false,
     part7Error: null,
+    part8: null,
+    part8Mode: null,
+    part8Loading: false,
+    part8Error: null,
     layers: { alerts: true, thermal: true, seismic: true, news: true, outage: true, aoi: true, places: true },
     layerPanelOpen: false,
     toastTimer: null,
@@ -2134,6 +2138,263 @@
     }
   }
 
+  function p8Tone(status) {
+    if (['promoted', 'pass', 'ok', 'wired', 'reused', 'clear', 'radar'].includes(status)) return 'acid';
+    if (['suppressed', 'fail', 'active', 'unknown', 'stub'].includes(status)) return 'amber';
+    return 'idle';
+  }
+
+  function p8DomainLabel(p, id) {
+    const meta = (p && p.domains) || {};
+    return (meta[id] && meta[id].label) || id;
+  }
+
+  function p8When(value) {
+    if (!value) return '—';
+    return fmtDayTime(value);
+  }
+
+  function part8HeroHtml(p) {
+    const s = p.summary || {};
+    const stats = [
+      [s.promoted_alerts ?? 0, 'Promoted alerts'],
+      [s.suppressed_alerts ?? 0, 'Suppressed'],
+      [s.flagged_scans ?? 0, 'Flagged scans'],
+      [s.stations ?? 4, 'Radar stations'],
+      [s.wired_sources ?? 0, 'Wired sources'],
+    ];
+    return `<header class="hub-hero">
+      <div class="hub-hero-main">
+        <span class="eyebrow">PART 8 / WEATHER RADAR PARTICULATE &amp; CHAFF PROXY / ${p.mode === 'demo' ? 'DEMO VIEW' : 'LIVE LOCAL STATE'}</span>
+        <h1>Low CC. <em>No weather. Two domains.</em></h1>
+        <p>NEXRAD Level II from the $0 AWS Open Data archive bucket and active alerts from api.weather.gov, polled at a 30-minute guarded cadence. Flag high reflectivity with CC &lt; ${esc(s.cc_threshold ?? 0.8)} and no active precipitation alert. Missing or stale NWS context fails closed. A mobile dashboard alert needs 2 or more independent domains within ${esc(s.radius_km ?? 50)} km and ${esc(s.window_minutes ?? 60)} minutes. No paid API key, no raw waveform, no restricted data.</p>
+      </div>
+      <div class="hub-hero-stats">${stats.map(([value, label]) => `<div class="hub-stat"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join('')}</div>
+    </header>`;
+  }
+
+  function part8AlertCardHtml(p, alert) {
+    const check = alert.disconfirmation_check || {};
+    const checks = check.checks || [];
+    const contributors = alert.contributors || [];
+    const checkRows = checks.map((row) => {
+      const tone = row.pass === false ? 'is-fail' : row.pass === true ? 'is-pass' : 'is-na';
+      const label = row.pass === false ? 'FAIL' : row.pass === true ? 'PASS' : 'N/A';
+      return `<li class="p7-check ${tone}"><b>${label}</b><span><strong>${esc(row.label)}</strong> ${esc(row.detail)}</span></li>`;
+    }).join('');
+    const contributorRows = contributors.map((c) => {
+      const bits = [p8DomainLabel(p, c.domain), c.metric, c.value != null ? `${c.value}${c.unit ? ` ${c.unit}` : ''}` : '', c.cc_value != null ? `CC ${c.cc_value}` : '', c.distance_km != null ? `${c.distance_km} km` : '', c.time_gap_minutes != null ? `${c.time_gap_minutes} min` : '', c.spatial_alignment === 'aoi_time_only' ? 'AOI time only' : ''].filter(Boolean);
+      return `<div><strong>${esc(c.source)}</strong><span>${esc(bits.join(' · '))}${c.synthetic ? ' · synthetic' : ''}</span></div>`;
+    }).join('');
+    return `<article class="p7-alert">
+      <div class="p7-alert-head">
+        <div><span class="eyebrow">MOBILE DASHBOARD ALERT / ${esc((alert.domains || []).length)} INDEPENDENT DOMAINS</span><h3>${esc(alert.summary)}</h3></div>
+        <div class="p7-score"><strong>${esc(alert.confidence_score)}</strong><span>confidence</span></div>
+      </div>
+      <div class="p7-tuple p8-tuple">
+        <div><span>timestamp</span><b>${esc(p8When(alert.timestamp))}</b></div>
+        <div><span>station_id</span><b>${esc(alert.station_id)}</b></div>
+        <div><span>lat / lon</span><b>${esc(Number(alert.lat).toFixed(3))}, ${esc(Number(alert.lon).toFixed(3))}</b></div>
+        <div><span>cc_value</span><b>${esc(alert.cc_value)}</b></div>
+        <div><span>reflectivity_dbz</span><b>${esc(alert.reflectivity_dbz)} dBZ</b></div>
+        <div><span>confidence_score</span><b>${esc(alert.confidence_score)}</b></div>
+      </div>
+      <div class="p7-sources"><span class="p7-label">corroborated_sources</span>${(alert.corroborated_sources || []).map((source) => `<span class="p5-key">${esc(source)}</span>`).join('')}</div>
+      <div class="p7-domainrow">${(alert.domains || []).map((domain) => hubChip(p8DomainLabel(p, domain), 'idle')).join('')}</div>
+      <div class="p7-contributors">${contributorRows}</div>
+      <details class="hub-details"><summary>Disconfirmation check (${checks.length})</summary><ul class="p7-checks">${checkRows}</ul></details>
+    </article>`;
+  }
+
+  function part8AlertsHtml(p) {
+    const alerts = p.alerts || [];
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">MOBILE DASHBOARD ALERTS / PROMOTED ≥ 2 DOMAINS</span><h2>${esc(alerts.length)} promoted cue(s)</h2></div>${hubChip(`${esc(p.summary?.promoted_alerts ?? 0)} PROMOTED`, alerts.length ? 'acid' : 'idle')}</div>
+      <p class="hub-note">Output tuple: <code>(timestamp, station_id, lat/lon, cc_value, reflectivity_dbz, corroborated_sources)</code>. A low-CC return is a collection cue, not confirmation of chaff, smoke, fire, or an attack.</p>
+      ${alerts.length ? `<div class="p7-alert-list">${alerts.map((alert) => part8AlertCardHtml(p, alert)).join('')}</div>` : '<div class="hub-empty-inline">No promoted alert meets the 2-domain rule yet. Single-source or weather-suppressed returns stay below.</div>'}
+    </article>`;
+  }
+
+  function part8SuppressedHtml(p) {
+    const rows = p.suppressed || [];
+    const body = rows.map((alert) => {
+      const check = alert.disconfirmation_check || {};
+      return `<div class="p7-suppressed-item">
+        <div><strong>${esc(alert.station_id)} · CC ${esc(alert.cc_value ?? '—')} · ${esc(alert.reflectivity_dbz ?? '—')} dBZ</strong><span>${esc(p8When(alert.timestamp))} · ${esc(Number(alert.lat).toFixed(3))}, ${esc(Number(alert.lon).toFixed(3))} · score ${esc(alert.confidence_score)}</span></div>
+        ${hubChip('SUPPRESSED', 'amber')}
+        <p>${esc((check.suppressed_reasons || []).join(' '))}</p>
+      </div>`;
+    }).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">SUPPRESSED RETURNS / NOT ON MOBILE DASHBOARD</span><h2>${esc(rows.length)} held candidate(s)</h2></div>${hubChip(`${esc(rows.length)} SUPPRESSED`, rows.length ? 'amber' : 'idle')}</div>
+      <p class="hub-note">A candidate is held when NWS weather context is active or missing, or when fewer than 2 independent domains and 2 sources align within 50 km and 60 minutes.</p>
+      ${rows.length ? `<div class="p7-suppressed">${body}</div>` : '<div class="hub-empty-inline">No suppressed candidates in the lookback window.</div>'}
+    </article>`;
+  }
+
+  function part8StationsHtml(p) {
+    const rows = p.stations || [];
+    const body = rows.map((row) => {
+      const weather = row.weather_status || 'unknown';
+      return `<tr>
+        <td><strong>${esc(row.id)}</strong><span class="p6-sub">${esc(row.name)} · ${esc(row.purpose || '')}</span></td>
+        <td>${esc(p8When(row.last_scan_at))}${row.synthetic ? '<span class="p6-sub">synthetic</span>' : ''}</td>
+        <td>${row.cc_value != null ? esc(row.cc_value) : '—'}</td>
+        <td>${row.reflectivity_dbz != null ? `${esc(row.reflectivity_dbz)} dBZ` : '—'}</td>
+        <td>${esc(row.flagged_gates ?? 0)}</td>
+        <td>${hubChip(weather, p8Tone(weather))}<span class="p6-sub">${esc(row.weather_at ? p8When(row.weather_at) : 'no context')}</span></td>
+      </tr>`;
+    }).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">TARGET RADAR STATIONS / CONUS AIRFIELDS, PORTS, TEST RANGES</span><h2>${esc(rows.length)} NEXRAD stations at 30-minute cadence</h2></div>${hubChip('UNSIGNED S3 · $0', 'acid')}</div>
+      <p class="hub-note">Archive bucket <code>unidata-nexrad-level2</code> is polled with unsigned HTTPS S3 REST (the <code>--no-sign-request</code> equivalent). The real-time chunks bucket is the documented slot. The deprecated <code>noaa-nexrad-level2</code> bucket is not used. NEXRAD covers CONUS only; there is no NEXRAD coverage in the Strait of Hormuz.</p>
+      ${rows.length ? `<div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Station</th><th>Last scan</th><th>CC</th><th>Reflectivity</th><th>Flagged gates</th><th>NWS weather gate</th></tr></thead><tbody>${body}</tbody></table></div>` : '<div class="hub-empty-inline">No target stations configured.</div>'}
+    </article>`;
+  }
+
+  function part8ModulesHtml(p) {
+    const modules = p.modules || [];
+    const cards = modules.map((m) => `<article class="p6-guard p7-module">
+      <div class="p4-item-head"><div><span class="hub-domain">MODULE ${pad2(m.number || 0)}</span><h3>${esc(m.name)}</h3><span class="p7-module-short">${esc(m.short || '')}</span></div>${hubChip((m.domains || []).join(' · '), 'idle')}</div>
+      <p>${esc(m.question || '')}</p>
+      <p>${esc(m.rule || '')}</p>
+      <div class="p7-module-foot"><span>${esc(m.output || '')}</span><div class="p5-keyrow">${(m.sources || []).map((s) => `<span class="p5-key">${esc(s)}</span>`).join('')}</div></div>
+    </article>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">FREE RADAR PROXY / DUAL-POL FILTER + FUSION LANE</span><h2>Weather gate, then cross-domain fusion</h2></div>${hubChip('$0 PUBLIC RADAR', 'acid')}</div>
+      <p class="hub-note">Every live poll uses the Part 6 <code>fetch_with_guard()</code> at 1,800 seconds with TTL + ETag cache. Only the first 8 bzip2 blocks and up to 360 radials are parsed per scan to keep Oracle Cloud Always Free CPU and storage small.</p>
+      <div class="p7-modules p8-modules">${cards}</div>
+    </article>`;
+  }
+
+  function part8ThresholdsHtml(p) {
+    const t = p.thresholds || {};
+    const fields = p.alert_output_fields || [];
+    const schema = p.schema || {};
+    const rows = [
+      ['CC threshold', `< ${esc(t.cc_threshold ?? 0.8)}`],
+      ['Minimum reflectivity', `≥ ${esc(t.min_reflectivity_dbz ?? 20)} dBZ`],
+      ['NWS context age', `≤ ${esc(t.weather_max_age_minutes ?? 90)} min (fail closed)`],
+      ['Radius', `${esc(t.radius_km ?? 50)} km`],
+      ['Time window', `${esc(t.window_minutes ?? 60)} min`],
+      ['Independent domains', `≥ ${esc(t.min_independent_domains ?? 2)}`],
+      ['Corroborating sources', `≥ ${esc(t.min_corroborating_sources ?? 2)}`],
+      ['Guard cadence', `${esc(t.poll_interval_seconds ?? 1800)} s`],
+    ];
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">DUAL-POL LOGIC &amp; OUTPUT TUPLE</span><h2>Filter, weather gate, alignment</h2></div>${hubChip('FAIL CLOSED', 'acid')}</div>
+      <div class="p6-kv">${rows.map(([label, value]) => `<div><span>${esc(label)}</span><b>${value}</b></div>`).join('')}</div>
+      <div class="p7-fieldrow">${fields.map((f) => `<span class="p5-key">${esc(f)}</span>`).join('')}</div>
+      <div class="p6-schema">${Object.entries(schema).map(([table, cols]) => `<div><strong>${esc(table)}</strong><span>${esc((cols || []).join(', '))}</span></div>`).join('')}</div>
+    </article>`;
+  }
+
+  function part8ObservationsHtml(p) {
+    const rows = (p.observations || []).slice(0, 40);
+    const body = rows.map((row) => {
+      const kind = row.kind || 'radar';
+      let signal = '';
+      let state = '';
+      if (kind === 'radar') {
+        signal = `CC ${esc(row.cc_value ?? '—')} · ${esc(row.reflectivity_dbz ?? '—')} dBZ · ${esc(row.flagged_gates ?? 0)} flagged gate(s)`;
+        state = hubChip(row.flagged_gates > 0 ? 'LOW CC' : 'NO FLAG', row.flagged_gates > 0 ? 'amber' : 'idle');
+      } else if (kind === 'nws_weather') {
+        const names = (row.weather_events || []).map((event) => event.event).filter(Boolean);
+        signal = names.length ? `Active: ${esc(names.join(', '))}` : 'No precipitation/storm alert';
+        state = hubChip(row.weather_status || 'unknown', p8Tone(row.weather_status));
+      } else {
+        const raw = row.raw || {};
+        signal = `${esc(raw.domain || '')} · ${esc(raw.source || '')} · ${esc(raw.value ?? '')}`;
+        state = hubChip('SYNTHETIC CONTEXT', 'idle');
+      }
+      return `<tr>
+        <td>${esc(p8When(row.observed_at))}${row.synthetic ? '<span class="p6-sub">synthetic</span>' : ''}</td>
+        <td><strong>${esc(kind === 'radar' ? row.station_id : kind === 'nws_weather' ? `NWS ${row.station_id}` : (row.raw?.source || 'context'))}</strong><span class="p6-sub">${esc(row.station_name || '')}</span></td>
+        <td>${signal}</td>
+        <td>${kind === 'nws_weather' ? esc(row.weather_status || '') : kind === 'radar' ? esc(row.weather_status || 'no rows') : '—'}</td>
+        <td>${state}</td>
+      </tr>`;
+    }).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">RECENT RADAR &amp; WEATHER ROWS / radar_observations</span><h2>Latest ${esc(rows.length)} of ${esc(p.summary?.observations_total ?? 0)}</h2></div>${hubChip(`${esc(p.summary?.flagged_scans ?? 0)} FLAGGED SCANS`, p.summary?.flagged_scans ? 'amber' : 'idle')}</div>
+      <p class="hub-note">Radar scans log the low-CC return and peak reflectivity. NWS rows log the weather gate per station. Demo context rows fill the air, thermal, and news slots; live mode reads Part 1 FIRMS/GDELT events and never mixes demo rows.</p>
+      ${rows.length ? `<div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Observed</th><th>Kind / station</th><th>Signal</th><th>Weather gate</th><th>State</th></tr></thead><tbody>${body}</tbody></table></div>` : '<div class="hub-empty-inline">No radar observations yet. Live scans are logged by the guarded connectors on each 30-minute cycle.</div>'}
+    </article>`;
+  }
+
+  function part8GuardrailsHtml(p) {
+    const rows = p.guardrails || [];
+    const body = rows.map((row, index) => `<article class="p6-guard"><div class="p4-item-head"><div><span class="hub-domain">RULE ${pad2(index + 1)}</span><h3>${esc(row.title)}</h3></div>${hubChip('ENFORCED', 'acid')}</div><p>${esc(row.rule)}</p></article>`).join('');
+    return `<article class="hub-card hub-span-6">
+      <div class="hub-card-head"><div><span class="eyebrow">PART 8 GUARDRAILS / EVERY CANDIDATE</span><h2>${esc(rows.length)} rules before promotion</h2></div>${hubChip('$0 · NO WAVEFORM', 'acid')}</div>
+      <div class="p7-guards">${body}</div>
+    </article>`;
+  }
+
+  function part8SourcesHtml(p) {
+    const rows = p.sources || [];
+    const body = rows.map((row) => `<tr>
+      <td><strong>${esc(row.name)}</strong><span class="p6-sub">${esc(row.id)} · ${esc(row.module)}</span></td>
+      <td>${esc(p8DomainLabel(p, row.domain))}</td>
+      <td>${hubChip(row.status, p8Tone(row.status))}<span class="p6-sub">$${esc(row.cost_usd ?? 0)} · ${row.waveform_free ? 'no waveform' : 'waveform'}</span></td>
+      <td>${esc(row.access)}</td>
+      <td>${esc(row.license)}</td>
+      <td>${esc(row.note)}</td>
+    </tr>`).join('');
+    return `<article class="hub-card hub-span-12">
+      <div class="hub-card-head"><div><span class="eyebrow">FREE RADAR SOURCE REGISTER / $0 ONLY</span><h2>${esc(rows.length)} sources, ${esc(p.summary?.wired_sources ?? 0)} wired, ${esc(p.summary?.stub_sources ?? 0)} stub</h2></div>${hubChip('NO PAID / NO RAW WAVEFORM', 'acid')}</div>
+      <p class="hub-note">Every live source is free or keyless and polled through the guard. Stubs send no request. Reused sources read existing Part 1 rows. Demo rows are synthetic only.</p>
+      <div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Source</th><th>Domain</th><th>Status / cost</th><th>Access</th><th>Licence</th><th>Rule</th></tr></thead><tbody>${body}</tbody></table></div>
+    </article>`;
+  }
+
+  function renderPart8() {
+    const host = $('#part8-inner');
+    if (!host) return;
+    const p = state.part8 && state.part8.mode === state.mode ? state.part8 : null;
+    if (!p) {
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 8 / WEATHER RADAR PARTICULATE &amp; CHAFF PROXY</span><h2>${state.part8Error ? 'Part 8 request failed.' : 'Loading Part 8…'}</h2><p>${esc(state.part8Error || 'Reading NEXRAD scans, NWS weather context, dual-polarization checks and promoted alerts.')}</p>${state.part8Error ? `<button type="button" class="hub-btn" data-part8-retry>Retry</button> <button type="button" class="hub-btn" data-part8-demo>Open Demo</button>` : ''}</article>`;
+      return;
+    }
+    host.innerHTML = `${part8HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
+      ${part8AlertsHtml(p)}
+      ${part8SuppressedHtml(p)}
+      ${part8StationsHtml(p)}
+      ${part8ModulesHtml(p)}
+      ${part8ThresholdsHtml(p)}
+      ${part8ObservationsHtml(p)}
+      ${part8GuardrailsHtml(p)}
+      ${part8SourcesHtml(p)}
+    </div>`;
+  }
+
+  async function loadPart8(force = false) {
+    const mode = state.mode;
+    if (!force && state.part8 && state.part8Mode === mode) {
+      if (state.view === 'part8') renderPart8();
+      return;
+    }
+    state.part8Loading = true;
+    state.part8Error = null;
+    state.part8Mode = mode;
+    if (state.view === 'part8') renderPart8();
+    try {
+      const doc = await fetchJSON(`/api/part8?mode=${mode}`);
+      if (state.mode !== mode) return;
+      state.part8 = doc;
+      state.part8Mode = mode;
+    } catch (error) {
+      if (state.mode !== mode) return;
+      state.part8Error = error.message || 'Request failed';
+      state.part8 = null;
+    } finally {
+      if (state.mode === mode) {
+        state.part8Loading = false;
+        if (state.view === 'part8') renderPart8();
+      }
+    }
+  }
+
   function renderHub() {
     const host = $('#hub-inner');
     if (!host) return;
@@ -2252,9 +2513,9 @@
 
     host.innerHTML = `
       <header class="method-hero">
-        <span class="eyebrow">METHOD &amp; SOURCES / V0.7</span>
+        <span class="eyebrow">METHOD &amp; SOURCES / V0.8</span>
         <h1>One PIR. One schema. <em>Two tiers.</em></h1>
-        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter. The Part 3 Hub adds vertical source stubs, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, and ops plumbing. Part 4 adds free-source and OSS platform slots (MISP, OpenCTI, OpenAleph, GEM, Climate TRACE) plus the 2026 ADS-B and patent overrides on the same spine; every Part 4 external slot is a stub. Part 5 adds a free mosaic triangulation layer with 23 source slots, 5 cross-plane join patterns, orthogonal/mundane/entity-scope guardrails, and 3 paid or manual-only sources excluded from automated polling; no Part 5 source is polled. Part 6 wraps every outbound request in one guarded HTTP client: a 30-minute REST cadence, tuple-keyed TTL + ETag cache, persistent token bucket, Retry-After and exponential backoff, a 30-minute circuit breaker, a daily bulk/delta lane, and fail-closed rate-limit config. Part 7 adds cross-domain physical proxy fusion on $0 public feeds: SWPC Kp/Dst, USGS/EMSC seismic summaries, and Open-Meteo surface pressure are logged to proxy_observations for a rolling 30-day baseline. Anomalies above 2.5 sigma (static thresholds before 14 days) are suppressed unless 2 or more independent domains align within 50 km and 60 minutes, with a disconfirmation check.</p>
+        <p>LATTICE turns public proxy feeds into one reviewed cue: ${esc(pir.id)} asks whether a disruptive maritime security event is developing in the ${esc(pir.aoi_name)}. Ingestion runs as a separate job; the console only reads stored events, alerts, and data gaps. A Part 2 tradecraft layer adds entity/link/claim records, snapshots, an independence gate, ACH, and an SWPC Kp filter. The Part 3 Hub adds vertical source stubs, legal proxies for hard gaps, Splink entity resolution, an AIS anti-spoofing gate, ICS 206-01 claim provenance, and ops plumbing. Part 4 adds free-source and OSS platform slots (MISP, OpenCTI, OpenAleph, GEM, Climate TRACE) plus the 2026 ADS-B and patent overrides on the same spine; every Part 4 external slot is a stub. Part 5 adds a free mosaic triangulation layer with 23 source slots, 5 cross-plane join patterns, orthogonal/mundane/entity-scope guardrails, and 3 paid or manual-only sources excluded from automated polling; no Part 5 source is polled. Part 6 wraps every outbound request in one guarded HTTP client: a 30-minute REST cadence, tuple-keyed TTL + ETag cache, persistent token bucket, Retry-After and exponential backoff, a 30-minute circuit breaker, a daily bulk/delta lane, and fail-closed rate-limit config. Part 7 adds cross-domain physical proxy fusion on $0 public feeds: SWPC Kp/Dst, USGS/EMSC seismic summaries, and Open-Meteo surface pressure are logged to proxy_observations for a rolling 30-day baseline. Anomalies above 2.5 sigma (static thresholds before 14 days) are suppressed unless 2 or more independent domains align within 50 km and 60 minutes, with a disconfirmation check. Part 8 adds a $0 weather radar particulate and chaff proxy: NEXRAD Level II is read from the AWS Open Data archive bucket with unsigned S3 requests, and api.weather.gov supplies active precipitation and storm alerts. High reflectivity (>= 20 dBZ) with low correlation coefficient (CC < 0.80) and no active weather alert becomes a radar candidate. A candidate is promoted only when 2 or more independent domains (radar, air, thermal, news) and 2 or more sources align within 50 km and 60 minutes; missing or stale NWS context fails closed.</p>
       </header>
       <div class="method-grid">
         <article class="method-card full">
@@ -2262,7 +2523,7 @@
           <h2>How a raw feed becomes a cue</h2>
           <p>Every connector returns the same event schema. Nothing reaches the map until it has a source, observed time, freshness, confidence tier, and URL. Static reference geometry is drawn separately from telemetry.</p>
           <div class="flow-steps">
-            <div class="flow-step"><b>01 / INGEST</b><strong>Poll on a 30-minute schedule</strong><span>FIRMS, USGS, EMSC, GDELT, IODA, NOAA SWPC Kp/Dst, and Open-Meteo pressure are polled by a backend job through the Part 6 guard, never by the browser. Part 7 logs physical proxy readings for baseline fusion.</span></div>
+            <div class="flow-step"><b>01 / INGEST</b><strong>Poll on a 30-minute schedule</strong><span>FIRMS, USGS, EMSC, GDELT, IODA, NOAA SWPC Kp/Dst, Open-Meteo pressure, NEXRAD Level II, and NWS alerts are polled by a backend job through the Part 6 guard, never by the browser. Part 7 logs physical proxy readings for baseline fusion; Part 8 logs radar and weather rows for the dual-polarization filter.</span></div>
             <div class="flow-step"><b>02 / NORMALIZE</b><strong>One event schema</strong><span>Each item carries source, observed_at, freshness_seconds, confidence_tier, url, and optional point geometry.</span></div>
             <div class="flow-step"><b>03 / SCORE</b><strong>Cluster and corroborate</strong><span>Point signals cluster inside ${esc(pir.radius_km)} km / ${esc(pir.window_hours)} h. AOI-scoped feeds attach by time only.</span></div>
             <div class="flow-step"><b>04 / BRIEF</b><strong>Render, do not decide</strong><span>Multi-source alerts render by default; raw layers and the daily Markdown/HTML brief are generated from storage.</span></div>
@@ -2310,7 +2571,7 @@
         <article class="method-card full">
           <span class="eyebrow">Source register</span>
           <h2>Wired now, and mapped for later</h2>
-          <p>Four event feeds drive ${esc(pir.id)}: FIRMS, USGS, GDELT, and IODA. Part 7 adds EMSC as a second seismic event summary feed and logs SWPC Kp/Dst plus Open-Meteo surface pressure to proxy_observations. NOAA SWPC Kp is also a space-weather filter, not an event cue. The other rows are integration targets from the build spec; they are shown so missing coverage is explicit, not hidden.</p>
+          <p>Four event feeds drive ${esc(pir.id)}: FIRMS, USGS, GDELT, and IODA. Part 7 adds EMSC as a second seismic event summary feed and logs SWPC Kp/Dst plus Open-Meteo surface pressure to proxy_observations. NOAA SWPC Kp is also a space-weather filter, not an event cue. Part 8 adds NEXRAD Level II from the AWS Open Data archive bucket (unsigned S3 requests) and NWS Context API alerts by point; both are polled at the 30-minute guarded cadence. NEXRAD covers CONUS stations only; the Strait of Hormuz has no NEXRAD coverage. The other rows are integration targets from the build spec; they are shown so missing coverage is explicit, not hidden.</p>
           <div class="source-table-wrap">
             <table class="source-table">
               <thead><tr><th>Source</th><th>Access &amp; cadence</th><th>Status</th><th>Role &amp; handling rule</th></tr></thead>
@@ -2517,6 +2778,7 @@
     if (state.view === 'part5' && state.part5 && state.part5.mode === state.mode) renderPart5();
     if (state.view === 'part6' && state.part6 && state.part6.mode === state.mode) renderPart6();
     if (state.view === 'part7' && state.part7 && state.part7.mode === state.mode) renderPart7();
+    if (state.view === 'part8' && state.part8 && state.part8.mode === state.mode) renderPart8();
   }
 
   function applyOverview(data, keepSelection = false) {
@@ -2611,6 +2873,9 @@
     state.part7 = null;
     state.part7Mode = null;
     state.part7Error = null;
+    state.part8 = null;
+    state.part8Mode = null;
+    state.part8Error = null;
     setLayerPanel(false);
     closeDetailRail();
     updateModeUI();
@@ -2623,6 +2888,7 @@
       if (state.view === 'part5') await loadPart5(true);
       if (state.view === 'part6') await loadPart6(true);
       if (state.view === 'part7') await loadPart7(true);
+      if (state.view === 'part8') await loadPart8(true);
     } catch (error) {
       state.mode = previous;
       state.selectedId = null;
@@ -2635,6 +2901,7 @@
       if (state.view === 'part5') loadPart5(true);
       if (state.view === 'part6') loadPart6(true);
       if (state.view === 'part7') loadPart7(true);
+      if (state.view === 'part8') loadPart8(true);
     }
   }
 
@@ -2667,6 +2934,9 @@
     state.part7 = null;
     state.part7Mode = null;
     state.part7Error = null;
+    state.part8 = null;
+    state.part8Mode = null;
+    state.part8Error = null;
     state.mode = 'live';
     setLayerPanel(false);
     closeDetailRail();
@@ -2692,6 +2962,7 @@
       if (state.view === 'part5') loadPart5(true);
       if (state.view === 'part6') loadPart6(true);
       if (state.view === 'part7') loadPart7(true);
+      if (state.view === 'part8') loadPart8(true);
     } catch (error) {
       state.mode = previousMode;
       state.selectedId = null;
@@ -2704,6 +2975,7 @@
       if (state.view === 'part5') loadPart5(true);
       if (state.view === 'part6') loadPart6(true);
       if (state.view === 'part7') loadPart7(true);
+      if (state.view === 'part8') loadPart8(true);
     } finally {
       state.collectRunning = false;
       workspace.classList.remove('is-busy');
@@ -2712,7 +2984,7 @@
   }
 
   function setView(view) {
-    if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'part5', 'part6', 'part7', 'method'].includes(view)) return;
+    if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'part5', 'part6', 'part7', 'part8', 'method'].includes(view)) return;
     state.view = view;
     $$('.view').forEach((section) => section.classList.toggle('is-active', section.id === `view-${view}`));
     $$('.nav-item').forEach((button) => {
@@ -2749,6 +3021,10 @@
       closeDetailRail();
       if (state.part7 && state.part7.mode === state.mode) renderPart7();
       loadPart7();
+    } else if (view === 'part8') {
+      closeDetailRail();
+      if (state.part8 && state.part8.mode === state.mode) renderPart8();
+      loadPart8();
     } else if (view === 'method') {
       renderMethod();
     } else if (view === 'cop' && map) {
@@ -2858,6 +3134,13 @@
       if (demo) setMode('demo');
     });
 
+    $('#part8-inner')?.addEventListener('click', (event) => {
+      const retry = event.target.closest('[data-part8-retry]');
+      if (retry) { loadPart8(true); return; }
+      const demo = event.target.closest('[data-part8-demo]');
+      if (demo) setMode('demo');
+    });
+
     $('#layers-btn')?.addEventListener('click', () => setLayerPanel(!state.layerPanelOpen));
     $('#layer-panel')?.addEventListener('click', (event) => {
       if (event.target.closest('[data-action="close-layers"]')) setLayerPanel(false);
@@ -2913,6 +3196,7 @@
       if (state.view === 'part5') await loadPart5();
       if (state.view === 'part6') await loadPart6();
       if (state.view === 'part7') await loadPart7();
+      if (state.view === 'part8') await loadPart8();
     } catch (error) {
       renderFatal(error);
       showToast(`Could not load overview: ${error.message}`, 'error', 8000);

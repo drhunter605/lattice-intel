@@ -152,6 +152,16 @@ PROVIDERS: list[dict[str, object]] = [
         "semantic_scholar", "Semantic Scholar", requests_per_window=10,
         note="Active REST rule: Semantic Scholar is set to the 30-minute cadence. Stub in v0.6.",
     ),
+    _policy(
+        "nexrad_level2", "NEXRAD Level II on AWS Open Data", requests_per_window=30,
+        aliases=("nexrad",),
+        note="Part 8 radar proxy. Unsigned HTTPS S3 REST to the unidata-nexrad-level2 archive bucket: up to 3 hourly listings plus 1 object GET per station, 4 stations per 30-minute cycle. The deprecated noaa-nexrad-level2 bucket is not used.",
+    ),
+    _policy(
+        "nws_api", "NWS Context API", requests_per_window=20,
+        aliases=("nws", "api_weather_gov"),
+        note="Part 8 weather gate. Keyless api.weather.gov alerts/active by point with a custom User-Agent: 4 station requests per 30-minute cycle.",
+    ),
     # Bulk / delta feeds execute once daily or weekly, not on the REST loop.
     _policy(
         "adsb_lol", "adsb.lol daily bulk", mode="bulk_delta",

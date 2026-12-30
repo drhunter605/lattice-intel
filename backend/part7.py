@@ -122,7 +122,11 @@ def log_connector_proxy_observations(
                 },
             }
         )
-    if isinstance(data, dict) and isinstance(data.get("observations"), list):
+    if (
+        isinstance(data, dict)
+        and data.get("kind") not in {"radar", "nws_weather"}
+        and isinstance(data.get("observations"), list)
+    ):
         for observation in data["observations"]:
             if not isinstance(observation, dict):
                 continue

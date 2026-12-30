@@ -417,6 +417,53 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_proxy_alerts_dataset
                 ON proxy_alerts (dataset, status, confidence_score DESC);
+            CREATE TABLE IF NOT EXISTS radar_observations (
+                dataset TEXT NOT NULL,
+                observation_id TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'radar',
+                station_id TEXT NOT NULL,
+                station_name TEXT NOT NULL DEFAULT '',
+                lat REAL,
+                lon REAL,
+                station_lat REAL,
+                station_lon REAL,
+                observed_at TEXT NOT NULL,
+                ingested_at TEXT NOT NULL,
+                cc_value REAL,
+                reflectivity_dbz REAL,
+                flagged_gates INTEGER NOT NULL DEFAULT 0,
+                weather_status TEXT NOT NULL DEFAULT '',
+                weather_events_json TEXT NOT NULL DEFAULT '[]',
+                raw_json TEXT NOT NULL DEFAULT '{}',
+                synthetic INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (dataset, observation_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_radar_obs_dataset_time
+                ON radar_observations (dataset, observed_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_radar_obs_station
+                ON radar_observations (dataset, station_id, observed_at DESC);
+            CREATE TABLE IF NOT EXISTS radar_alerts (
+                dataset TEXT NOT NULL,
+                alert_id TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                station_id TEXT NOT NULL,
+                lat REAL,
+                lon REAL,
+                cc_value REAL,
+                reflectivity_dbz REAL,
+                corroborated_sources_json TEXT NOT NULL DEFAULT '[]',
+                domains_json TEXT NOT NULL DEFAULT '[]',
+                confidence_score INTEGER NOT NULL DEFAULT 0,
+                disconfirmation_check_json TEXT NOT NULL DEFAULT '{}',
+                summary TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'suppressed',
+                anchor_observation_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                synthetic INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (dataset, alert_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_radar_alerts_dataset
+                ON radar_alerts (dataset, status, confidence_score DESC);
             """
         )
         _ensure_columns(
@@ -583,10 +630,12 @@ def delete_dataset(dataset: str) -> None:
             "er_profiles", "er_matches", "er_clusters", "vertical_items", "entity_timeline",
             "ais_track_points", "ais_anomalies", "analyst_queue", "ops_quarantine",
             "proxy_observations", "proxy_alerts",
+            "radar_observations", "radar_alerts",
         ):
             conn.execute(f"DELETE FROM {table} WHERE dataset = ?", (dataset,))
         if dataset == "demo":
             conn.execute("DELETE FROM meta WHERE key = 'part7_demo_seeded_at'")
+            conn.execute("DELETE FROM meta WHERE key = 'part8_demo_seeded_at'")
         conn.commit()
 
 
@@ -2261,3 +2310,182 @@ def list_proxy_alerts(dataset: str) -> list[dict[str, Any]]:
             (dataset,),
         ).fetchall()
     return [_proxy_alert_from_row(row) for row in rows]
+
+
+def _radar_observation_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    item["raw"] = json.loads(item.pop("raw_json") or "{}")
+    item["weather_events"] = json.loads(item.pop("weather_events_json") or "[]")
+    item["synthetic"] = bool(item.get("synthetic"))
+    item["flagged_gates"] = int(item.get("flagged_gates") or 0)
+    return item
+
+
+def upsert_radar_observations(
+    dataset: str,
+    observations: Iterable[dict[str, Any]],
+    now: datetime | None = None,
+) -> int:
+    """Log radar scans, NWS weather context, and synthetic demo signals."""
+    now = now or utcnow()
+    ingested = to_iso(now)
+    count = 0
+    with closing(_connect()) as conn:
+        for obs in observations:
+            observation_id = str(obs["observation_id"])
+            conn.execute(
+                """
+                INSERT INTO radar_observations (
+                    dataset, observation_id, kind, station_id, station_name, lat, lon,
+                    station_lat, station_lon, observed_at, ingested_at, cc_value,
+                    reflectivity_dbz, flagged_gates, weather_status,
+                    weather_events_json, raw_json, synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset, observation_id) DO UPDATE SET
+                    kind = excluded.kind,
+                    station_id = excluded.station_id,
+                    station_name = excluded.station_name,
+                    lat = excluded.lat,
+                    lon = excluded.lon,
+                    station_lat = excluded.station_lat,
+                    station_lon = excluded.station_lon,
+                    observed_at = excluded.observed_at,
+                    ingested_at = excluded.ingested_at,
+                    cc_value = excluded.cc_value,
+                    reflectivity_dbz = excluded.reflectivity_dbz,
+                    flagged_gates = excluded.flagged_gates,
+                    weather_status = excluded.weather_status,
+                    weather_events_json = excluded.weather_events_json,
+                    raw_json = excluded.raw_json,
+                    synthetic = excluded.synthetic
+                """,
+                (
+                    dataset,
+                    observation_id,
+                    str(obs.get("kind") or "radar"),
+                    str(obs.get("station_id") or "unknown"),
+                    str(obs.get("station_name") or ""),
+                    float(obs["lat"]) if obs.get("lat") is not None else None,
+                    float(obs["lon"]) if obs.get("lon") is not None else None,
+                    float(obs["station_lat"]) if obs.get("station_lat") is not None else None,
+                    float(obs["station_lon"]) if obs.get("station_lon") is not None else None,
+                    str(obs["observed_at"]),
+                    ingested,
+                    float(obs["cc_value"]) if obs.get("cc_value") is not None else None,
+                    float(obs["reflectivity_dbz"]) if obs.get("reflectivity_dbz") is not None else None,
+                    int(obs.get("flagged_gates") or 0),
+                    str(obs.get("weather_status") or ""),
+                    json.dumps(obs.get("weather_events") or [], ensure_ascii=False),
+                    json.dumps(obs.get("raw") or {}, ensure_ascii=False, default=str),
+                    int(bool(obs.get("synthetic"))),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_radar_observations(
+    dataset: str,
+    *,
+    since_hours: int = 24,
+    now: datetime | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    now = now or utcnow()
+    cutoff = to_iso(now - timedelta(hours=max(0, since_hours)))
+    sql = (
+        "SELECT * FROM radar_observations WHERE dataset = ? AND observed_at >= ? "
+        "ORDER BY observed_at DESC, observation_id"
+    )
+    params: list[Any] = [dataset, cutoff]
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(int(limit))
+    with closing(_connect()) as conn:
+        rows = conn.execute(sql, tuple(params)).fetchall()
+    return [_radar_observation_from_row(row) for row in rows]
+
+
+def delete_radar_dataset(dataset: str) -> None:
+    with closing(_connect()) as conn:
+        conn.execute("DELETE FROM radar_observations WHERE dataset = ?", (dataset,))
+        conn.execute("DELETE FROM radar_alerts WHERE dataset = ?", (dataset,))
+        if dataset == "demo":
+            conn.execute("DELETE FROM meta WHERE key = 'part8_demo_seeded_at'")
+        conn.commit()
+
+
+def _radar_alert_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    item["corroborated_sources"] = json.loads(
+        item.pop("corroborated_sources_json") or "[]"
+    )
+    item["domains"] = json.loads(item.pop("domains_json") or "[]")
+    item["disconfirmation_check"] = json.loads(
+        item.pop("disconfirmation_check_json") or "{}"
+    )
+    item["synthetic"] = bool(item.get("synthetic"))
+    return item
+
+
+def replace_radar_alerts(
+    dataset: str,
+    alerts: Iterable[dict[str, Any]],
+    now: datetime | None = None,
+) -> int:
+    now = now or utcnow()
+    created = to_iso(now)
+    count = 0
+    with closing(_connect()) as conn:
+        conn.execute("DELETE FROM radar_alerts WHERE dataset = ?", (dataset,))
+        for alert in alerts:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO radar_alerts (
+                    dataset, alert_id, timestamp, station_id, lat, lon, cc_value,
+                    reflectivity_dbz, corroborated_sources_json, domains_json,
+                    confidence_score, disconfirmation_check_json, summary, status,
+                    anchor_observation_id, created_at, synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset,
+                    str(alert["alert_id"]),
+                    str(alert["timestamp"]),
+                    str(alert.get("station_id") or ""),
+                    float(alert["lat"]) if alert.get("lat") is not None else None,
+                    float(alert["lon"]) if alert.get("lon") is not None else None,
+                    float(alert["cc_value"]) if alert.get("cc_value") is not None else None,
+                    float(alert["reflectivity_dbz"])
+                    if alert.get("reflectivity_dbz") is not None
+                    else None,
+                    json.dumps(alert.get("corroborated_sources") or [], ensure_ascii=False),
+                    json.dumps(alert.get("domains") or [], ensure_ascii=False),
+                    int(alert.get("confidence_score") or 0),
+                    json.dumps(
+                        alert.get("disconfirmation_check") or {},
+                        ensure_ascii=False,
+                        default=str,
+                    ),
+                    str(alert.get("summary") or ""),
+                    str(alert.get("status") or "suppressed"),
+                    str(alert.get("anchor_observation_id") or ""),
+                    created,
+                    int(bool(alert.get("synthetic"))),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_radar_alerts(dataset: str) -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM radar_alerts WHERE dataset = ? "
+            "ORDER BY CASE status WHEN 'promoted' THEN 0 ELSE 1 END, "
+            "confidence_score DESC, timestamp DESC",
+            (dataset,),
+        ).fetchall()
+    return [_radar_alert_from_row(row) for row in rows]
