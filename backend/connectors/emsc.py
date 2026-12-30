@@ -8,7 +8,7 @@ from typing import Any
 from ..config import PIR
 from ..http_guard import HttpClient
 from ..models import NormalizedEvent
-from ..normalize import utcnow
+from ..normalize import in_bbox, utcnow
 from .base import ConnectorResult
 
 UTC = timezone.utc
@@ -55,7 +55,7 @@ def normalize_emsc_geojson(
             continue
         if observed_at < lookback_start or observed_at > now + timedelta(minutes=15):
             continue
-        region = str(props.get("flynn_region") or PIR["aoi_name"])
+        region = str(props.get("flynn_region") or "Unknown region")
         mag_type = str(props.get("magtype") or "M")
         event_id = str(props.get("unid") or props.get("source_id") or feature.get("id") or "")
         if not event_id:
@@ -83,6 +83,7 @@ def normalize_emsc_geojson(
                 ),
                 location_name=region,
                 location_precision="point",
+                scope="local" if in_bbox(lat, lon, PIR["bbox"]) else "global",
                 raw={
                     "magnitude": mag,
                     "mag_type": mag_type,
@@ -102,18 +103,13 @@ def normalize_emsc_geojson(
 
 def fetch_emsc(client: HttpClient, now: datetime | None = None) -> ConnectorResult:
     now = now or utcnow()
-    bbox = PIR["bbox"]
     start = now - timedelta(hours=PIR["lookback_hours"])
     params = {
         "format": "json",
         "starttime": start.strftime("%Y-%m-%dT%H:%M:%S"),
         "endtime": now.strftime("%Y-%m-%dT%H:%M:%S"),
-        "minlatitude": bbox["south"],
-        "maxlatitude": bbox["north"],
-        "minlongitude": bbox["west"],
-        "maxlongitude": bbox["east"],
         "minmagnitude": 2.5,
-        "limit": 50,
+        "limit": 500,
     }
     response = client.fetch_with_guard("emsc_quake", EMSC_ENDPOINT, params, 1800)
     if response.status_code >= 400:
@@ -125,7 +121,7 @@ def fetch_emsc(client: HttpClient, now: datetime | None = None) -> ConnectorResu
     if response.status_code == 204 or not (response.text or "").strip():
         return ConnectorResult(
             status="empty",
-            message="EMSC returned no M>=2.5 events inside the AOI lookback (HTTP 204 empty body).",
+            message="EMSC returned no M>=2.5 events in the global lookback (HTTP 204 empty body).",
         )
     try:
         payload = response.json()
@@ -137,11 +133,11 @@ def fetch_emsc(client: HttpClient, now: datetime | None = None) -> ConnectorResu
     if not events:
         return ConnectorResult(
             status="empty",
-            message="EMSC returned no M>=2.5 events inside the AOI lookback.",
+            message="EMSC returned no M>=2.5 events in the global lookback.",
         )
     return ConnectorResult(
         status="ok",
-        message=f"{len(events)} EMSC event summary(ies) at or above M2.5 in the AOI.",
+        message=f"{len(events)} EMSC event summary(ies) at or above M2.5 worldwide.",
         events=events,
         fetched=len(events),
     )

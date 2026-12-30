@@ -82,6 +82,7 @@ def init_db() -> None:
                 event_ids_json TEXT NOT NULL DEFAULT '[]',
                 rationale_json TEXT NOT NULL DEFAULT '[]',
                 score_breakdown_json TEXT NOT NULL DEFAULT '{}',
+                contributors_json TEXT NOT NULL DEFAULT '[]',
                 window_start TEXT NOT NULL,
                 window_end TEXT NOT NULL,
                 created_at TEXT NOT NULL,
@@ -91,6 +92,51 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_alerts_dataset
                 ON alerts (dataset, tier, score DESC);
+
+            CREATE TABLE IF NOT EXISTS dynamic_regions (
+                dataset TEXT NOT NULL,
+                region_id TEXT NOT NULL,
+                score INTEGER NOT NULL DEFAULT 0,
+                name TEXT NOT NULL,
+                aoi_name TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'dynamic',
+                center_lat REAL NOT NULL,
+                center_lon REAL NOT NULL,
+                bbox_json TEXT NOT NULL DEFAULT '{}',
+                polygon_json TEXT NOT NULL DEFAULT '[]',
+                places_json TEXT NOT NULL DEFAULT '[]',
+                question TEXT NOT NULL DEFAULT '',
+                intent TEXT NOT NULL DEFAULT '',
+                local_gaps_json TEXT NOT NULL DEFAULT '[]',
+                categories_json TEXT NOT NULL DEFAULT '[]',
+                sources_json TEXT NOT NULL DEFAULT '[]',
+                event_ids_json TEXT NOT NULL DEFAULT '[]',
+                metrics_json TEXT NOT NULL DEFAULT '{}',
+                rationale_json TEXT NOT NULL DEFAULT '[]',
+                window_start TEXT NOT NULL,
+                window_end TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                PRIMARY KEY (dataset, region_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_dynamic_regions_dataset
+                ON dynamic_regions (dataset, score DESC);
+
+            CREATE TABLE IF NOT EXISTS watchlist (
+                dataset TEXT NOT NULL,
+                list_id TEXT NOT NULL,
+                entry_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                entity_type TEXT NOT NULL DEFAULT '',
+                program TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT '',
+                observed_at TEXT NOT NULL,
+                PRIMARY KEY (dataset, entry_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_watchlist_dataset
+                ON watchlist (dataset, list_id, name);
 
             CREATE TABLE IF NOT EXISTS ingest_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -530,7 +576,15 @@ def init_db() -> None:
         _ensure_columns(
             conn,
             "alerts",
-            {"region_id": "TEXT NOT NULL DEFAULT ''"},
+            {
+                "region_id": "TEXT NOT NULL DEFAULT ''",
+                "contributors_json": "TEXT NOT NULL DEFAULT '[]'",
+            },
+        )
+        _ensure_columns(
+            conn,
+            "events",
+            {"scope": "TEXT NOT NULL DEFAULT 'local'"},
         )
         _ensure_columns(
             conn,
@@ -571,6 +625,7 @@ def _event_from_row(row: sqlite3.Row, now: datetime | None = None) -> dict[str, 
         "url": row["url"],
         "location_name": row["location_name"],
         "location_precision": row["location_precision"],
+        "scope": row["scope"] if "scope" in row.keys() else "local",
         "raw": json.loads(row["raw_json"] or "{}"),
         "source_url": catalog.get("url", ""),
     }
@@ -600,8 +655,8 @@ def upsert_events(
                     id, dataset, source, source_name, external_id, category,
                     title, summary, lat, lon, observed_at, ingested_at,
                     freshness_seconds, confidence_tier, url, location_name,
-                    location_precision, raw_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    location_precision, raw_json, scope
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     source_name = excluded.source_name,
                     category = excluded.category,
@@ -616,7 +671,8 @@ def upsert_events(
                     url = excluded.url,
                     location_name = excluded.location_name,
                     location_precision = excluded.location_precision,
-                    raw_json = excluded.raw_json
+                    raw_json = excluded.raw_json,
+                    scope = excluded.scope
                 """,
                 (
                     event_id,
@@ -637,6 +693,7 @@ def upsert_events(
                     event.location_name,
                     event.location_precision,
                     json.dumps(event.raw, ensure_ascii=False, default=str),
+                    event.scope,
                 ),
             )
             count += 1
@@ -649,20 +706,39 @@ def list_events(
     since_hours: float = 24,
     now: datetime | None = None,
     limit: int = 500,
+    scope: str | None = None,
 ) -> list[dict[str, Any]]:
     now = now or utcnow()
     since = to_iso(now - timedelta(hours=since_hours))
+    sql = "SELECT * FROM events WHERE dataset = ? AND observed_at >= ?"
+    params: list[Any] = [dataset, since]
+    if scope is not None:
+        sql += " AND scope = ?"
+        params.append(scope)
+    sql += " ORDER BY observed_at DESC LIMIT ?"
+    params.append(limit)
+    with closing(_connect()) as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [_event_from_row(row, now) for row in rows]
+
+
+def get_events_by_ids(
+    dataset: str,
+    event_ids: list[str],
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    if not event_ids:
+        return []
+    now = now or utcnow()
+    placeholders = ",".join("?" for _ in event_ids)
     with closing(_connect()) as conn:
         rows = conn.execute(
-            """
-            SELECT * FROM events
-            WHERE dataset = ? AND observed_at >= ?
-            ORDER BY observed_at DESC
-            LIMIT ?
-            """,
-            (dataset, since, limit),
+            f"SELECT * FROM events WHERE dataset = ? AND id IN ({placeholders})",
+            (dataset, *event_ids),
         ).fetchall()
-    return [_event_from_row(row, now) for row in rows]
+    events = [_event_from_row(row, now) for row in rows]
+    events.sort(key=lambda item: item["observed_at"], reverse=True)
+    return events
 
 
 def get_event_rows(dataset: str) -> list[sqlite3.Row]:
@@ -677,6 +753,8 @@ def delete_dataset(dataset: str) -> None:
     with closing(_connect()) as conn:
         conn.execute("DELETE FROM events WHERE dataset = ?", (dataset,))
         conn.execute("DELETE FROM alerts WHERE dataset = ?", (dataset,))
+        conn.execute("DELETE FROM dynamic_regions WHERE dataset = ?", (dataset,))
+        conn.execute("DELETE FROM watchlist WHERE dataset = ?", (dataset,))
         conn.execute("DELETE FROM ingest_runs WHERE dataset = ?", (dataset,))
         for table in (
             "entities", "links", "snapshots", "claims", "ach_cases", "environment_state",
@@ -710,9 +788,9 @@ def insert_alerts(dataset: str, alerts: Iterable[dict[str, Any]]) -> None:
                     id, dataset, tier, score, title, summary, lat, lon,
                     location_name, primary_category, categories_json,
                     sources_json, event_ids_json, rationale_json,
-                    score_breakdown_json, window_start, window_end, created_at,
-                    radius_km, window_hours, region_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    score_breakdown_json, contributors_json, window_start, window_end,
+                    created_at, radius_km, window_hours, region_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     alert["id"],
@@ -730,6 +808,7 @@ def insert_alerts(dataset: str, alerts: Iterable[dict[str, Any]]) -> None:
                     json.dumps(alert.get("event_ids", [])),
                     json.dumps(alert.get("rationale", [])),
                     json.dumps(alert.get("score_breakdown", {})),
+                    json.dumps(alert.get("contributors", [])),
                     alert["window_start"],
                     alert["window_end"],
                     to_iso(now),
@@ -748,7 +827,82 @@ def _alert_from_row(row: sqlite3.Row) -> dict[str, Any]:
     data["event_ids"] = json.loads(data.pop("event_ids_json") or "[]")
     data["rationale"] = json.loads(data.pop("rationale_json") or "[]")
     data["score_breakdown"] = json.loads(data.pop("score_breakdown_json") or "{}")
+    data["contributors"] = json.loads(data.pop("contributors_json", None) or "[]")
     return data
+
+
+def _contributor_evidence(
+    contributor: dict[str, Any],
+    alert: dict[str, Any],
+    now: datetime,
+    index: int,
+) -> dict[str, Any] | None:
+    if not isinstance(contributor, dict):
+        return None
+    source = str(contributor.get("source") or "other")
+    domain = str(contributor.get("domain") or "contributor")
+    metric = str(contributor.get("metric") or "observation")
+    unit = str(contributor.get("unit") or "")
+    value = contributor.get("value")
+    try:
+        observed = from_iso(str(contributor.get("observed_at") or alert["window_end"]))
+    except (TypeError, ValueError):
+        observed = now
+    lat = contributor.get("lat")
+    lon = contributor.get("lon")
+    try:
+        lat = float(lat) if lat is not None else None
+        lon = float(lon) if lon is not None else None
+    except (TypeError, ValueError):
+        lat = lon = None
+    bits: list[str] = []
+    if value is not None:
+        bits.append(f"{metric} {value}{(' ' + unit) if unit else ''}".strip())
+    else:
+        bits.append(metric)
+    if contributor.get("cc_value") is not None:
+        bits.append(f"CC {contributor['cc_value']}")
+    if contributor.get("flagged_gates"):
+        bits.append(f"{contributor['flagged_gates']} flagged gate(s)")
+    if contributor.get("distance_km") is not None:
+        bits.append(f"{contributor['distance_km']} km from anchor")
+    if contributor.get("time_gap_minutes") is not None:
+        bits.append(f"{contributor['time_gap_minutes']} min gap")
+    if contributor.get("spatial_alignment"):
+        bits.append(str(contributor["spatial_alignment"]).replace("_", " "))
+    if not bits:
+        bits.append("contributor observation")
+    title = str(contributor.get("title") or "").strip()
+    if not title:
+        title = f"{domain.replace('_', ' ').title()}: {bits[0]}"
+    category = str(contributor.get("category") or alert.get("primary_category") or "other")
+    return {
+        "id": str(contributor.get("id") or f"contributor:{alert['id']}:{index}"),
+        "dataset": alert.get("dataset", ""),
+        "source": source,
+        "source_name": source_name(source),
+        "external_id": str(contributor.get("id") or ""),
+        "category": category,
+        "category_label": _category_label(category),
+        "title": title[:300],
+        "summary": (
+            f"{domain.replace('_', ' ').title()} contributor from {source_name(source)}: "
+            + "; ".join(bits)
+            + ". Contributor observation, not confirmation."
+        )[:900],
+        "lat": lat,
+        "lon": lon,
+        "observed_at": to_iso(observed),
+        "ingested_at": alert.get("created_at") or to_iso(now),
+        "freshness_seconds": freshness_seconds(observed, now),
+        "confidence_tier": "unconfirmed",
+        "url": str(contributor.get("url") or SOURCE_BY_ID.get(source, {}).get("url", "")),
+        "location_name": str(contributor.get("station_id") or alert.get("location_name") or ""),
+        "location_precision": "point" if lat is not None and lon is not None else "aoi",
+        "scope": "local",
+        "contributor": True,
+        "raw": contributor,
+    }
 
 
 def load_alerts(dataset: str, now: datetime | None = None) -> list[dict[str, Any]]:
@@ -770,11 +924,200 @@ def load_alerts(dataset: str, now: datetime | None = None) -> list[dict[str, Any
                     (dataset, *alert["event_ids"]),
                 ).fetchall()
         events = [_event_from_row(event_row, now) for event_row in event_rows]
+        seen_ids = {event["id"] for event in events}
+        for index, contributor in enumerate(alert.get("contributors") or []):
+            item = _contributor_evidence(contributor, alert, now, index)
+            if item is None or item["id"] in seen_ids:
+                continue
+            seen_ids.add(item["id"])
+            events.append(item)
         events.sort(key=lambda item: item["observed_at"], reverse=True)
         alert["events"] = events
         alert["source_names"] = [source_name(source_id) for source_id in alert["sources"]]
         alerts.append(alert)
     return alerts
+
+
+def replace_dynamic_regions(
+    dataset: str,
+    regions: list[dict[str, Any]],
+    now: datetime | None = None,
+) -> None:
+    """Replace the active automatic-region set for a dataset."""
+    now = now or utcnow()
+    with closing(_connect()) as conn:
+        conn.execute("DELETE FROM dynamic_regions WHERE dataset = ?", (dataset,))
+        for region in regions:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO dynamic_regions (
+                    dataset, region_id, score, name, aoi_name, kind,
+                    center_lat, center_lon, bbox_json, polygon_json, places_json,
+                    question, intent, local_gaps_json, categories_json, sources_json,
+                    event_ids_json, metrics_json, rationale_json,
+                    window_start, window_end, created_at, updated_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset,
+                    region["id"],
+                    int(region.get("score", 0)),
+                    region["name"],
+                    region.get("aoi_name") or region["name"],
+                    region.get("kind", "dynamic"),
+                    float(region["center"]["lat"]),
+                    float(region["center"]["lon"]),
+                    json.dumps(region.get("bbox") or {}),
+                    json.dumps(region.get("polygon") or []),
+                    json.dumps(region.get("places") or []),
+                    region.get("question", ""),
+                    region.get("intent", ""),
+                    json.dumps(region.get("local_gaps") or []),
+                    json.dumps(region.get("categories") or []),
+                    json.dumps(region.get("sources") or []),
+                    json.dumps(region.get("event_ids") or []),
+                    json.dumps(region.get("metrics") or {}),
+                    json.dumps(region.get("rationale") or []),
+                    to_iso(from_iso(region["window_start"])),
+                    to_iso(from_iso(region["window_end"])),
+                    to_iso(now),
+                    to_iso(now),
+                    to_iso(from_iso(region["expires_at"])),
+                ),
+            )
+        conn.commit()
+
+
+def _dynamic_region_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    return {
+        "id": data["region_id"],
+        "pir_id": None,
+        "name": data["name"],
+        "kind": data["kind"],
+        "enabled": True,
+        "priority": data["score"],
+        "cost_usd": 0,
+        "waveform_free": True,
+        "aoi_name": data["aoi_name"],
+        "bbox": json.loads(data["bbox_json"] or "{}"),
+        "center": {"lat": data["center_lat"], "lon": data["center_lon"]},
+        "polygon": json.loads(data["polygon_json"] or "[]"),
+        "places": json.loads(data["places_json"] or "[]"),
+        "question": data["question"],
+        "intent": data["intent"],
+        "local_gaps": json.loads(data["local_gaps_json"] or "[]"),
+        "score": data["score"],
+        "categories": json.loads(data["categories_json"] or "[]"),
+        "sources": json.loads(data["sources_json"] or "[]"),
+        "event_ids": json.loads(data["event_ids_json"] or "[]"),
+        "metrics": json.loads(data["metrics_json"] or "{}"),
+        "rationale": json.loads(data["rationale_json"] or "[]"),
+        "window_start": data["window_start"],
+        "window_end": data["window_end"],
+        "created_at": data["created_at"],
+        "updated_at": data["updated_at"],
+        "expires_at": data["expires_at"],
+    }
+
+
+def list_dynamic_regions(
+    dataset: str,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    now = now or utcnow()
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM dynamic_regions WHERE dataset = ? ORDER BY score DESC, region_id",
+            (dataset,),
+        ).fetchall()
+    regions: list[dict[str, Any]] = []
+    for row in rows:
+        region = _dynamic_region_from_row(row)
+        try:
+            if from_iso(region["expires_at"]) <= now:
+                continue
+        except (TypeError, ValueError):
+            continue
+        regions.append(region)
+    return regions
+
+
+def replace_watchlist(
+    dataset: str,
+    list_id: str,
+    entries: list[dict[str, Any]],
+    now: datetime | None = None,
+) -> int:
+    """Replace one watchlist list for a dataset and return the stored count."""
+    now = now or utcnow()
+    with closing(_connect()) as conn:
+        conn.execute(
+            "DELETE FROM watchlist WHERE dataset = ? AND list_id = ?",
+            (dataset, list_id),
+        )
+        count = 0
+        for entry in entries:
+            entry_id = str(entry.get("entry_id") or "").strip()
+            name = " ".join(str(entry.get("name") or "").split())
+            if not entry_id or not name:
+                continue
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO watchlist (
+                    dataset, list_id, entry_id, name, entity_type,
+                    program, summary, url, observed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset,
+                    list_id or str(entry.get("list_id") or "ofac_sdn"),
+                    entry_id,
+                    name[:300],
+                    str(entry.get("entity_type") or ""),
+                    str(entry.get("program") or ""),
+                    str(entry.get("summary") or ""),
+                    str(entry.get("url") or ""),
+                    to_iso(now),
+                ),
+            )
+            count += 1
+        conn.commit()
+    return count
+
+
+def list_watchlist(
+    dataset: str,
+    query: str = "",
+    limit: int = 100,
+    list_id: str | None = None,
+) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM watchlist WHERE dataset = ?"
+    params: list[Any] = [dataset]
+    if list_id:
+        sql += " AND list_id = ?"
+        params.append(list_id)
+    q = " ".join(str(query or "").split())
+    if q:
+        sql += " AND (name LIKE ? OR program LIKE ?)"
+        like = f"%{q}%"
+        params.extend([like, like])
+    sql += " ORDER BY name LIMIT ?"
+    params.append(max(1, min(int(limit or 100), 500)))
+    with closing(_connect()) as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [dict(row) for row in rows]
+
+
+def count_watchlist(dataset: str, list_id: str | None = None) -> int:
+    sql = "SELECT COUNT(*) AS n FROM watchlist WHERE dataset = ?"
+    params: list[Any] = [dataset]
+    if list_id:
+        sql += " AND list_id = ?"
+        params.append(list_id)
+    with closing(_connect()) as conn:
+        row = conn.execute(sql, params).fetchone()
+    return int(row["n"] if row else 0)
 
 
 def prune_events(dataset: str, older_than_days: int = 7, now: datetime | None = None) -> int:

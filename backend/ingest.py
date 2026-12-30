@@ -14,6 +14,7 @@ from .config import (
     source_name,
 )
 from .connectors import (
+    fetch_adsb_lol_flights,
     fetch_adsbfi_flights,
     fetch_airnow,
     fetch_baro_pressure,
@@ -21,12 +22,15 @@ from .connectors import (
     fetch_emsc,
     fetch_faa_tfr,
     fetch_firms,
+    fetch_gdacs_rss,
     fetch_gdelt,
     fetch_ioda,
+    fetch_nasa_eonet,
     fetch_nexrad_level2,
     fetch_nga_msi,
     fetch_nws_alerts,
     fetch_nws_marine,
+    fetch_ofac_sdn,
     fetch_open_meteo_air,
     fetch_open_meteo_lightning,
     fetch_opensky_flights,
@@ -38,17 +42,24 @@ from .connectors.base import ConnectorResult
 from .http_guard import HttpClient, USER_AGENT
 from .db import (
     add_ingest_run,
+    count_watchlist,
     delete_alert_rows,
     get_event_rows,
+    get_events_by_ids,
     init_db,
     insert_alerts,
     latest_runs,
+    list_dynamic_regions,
     list_events,
+    list_watchlist,
     load_alerts,
     prune_events,
+    replace_dynamic_regions,
+    replace_watchlist,
     set_environment_state,
     upsert_events,
 )
+from .dynamic_regions import build_dynamic_alerts, build_dynamic_regions
 from .normalize import from_iso, to_iso, utcnow
 from .ops import record_connector_ops
 from .part7 import log_connector_proxy_observations, run_part7_analysis
@@ -62,11 +73,14 @@ from .part8 import log_connector_radar_observations, run_part8_analysis
 from .part9 import log_connector_context_observations, run_part9_analysis
 from .scoring import build_alerts_from_events
 from .seed import seed_demo_if_needed
+from .unified import unify_part_alerts
 
 CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] = [
     ("firms_viirs", fetch_firms),
     ("usgs_quake", fetch_usgs),
     ("emsc_quake", fetch_emsc),
+    ("gdacs_rss", fetch_gdacs_rss),
+    ("nasa_eonet", fetch_nasa_eonet),
     ("gdelt_doc", fetch_gdelt),
     ("ioda", fetch_ioda),
     ("swpc_kp", fetch_swpc_kp),
@@ -74,6 +88,7 @@ CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] 
     ("baro_pressure", fetch_baro_pressure),
     ("opensky", fetch_opensky_flights),
     ("adsb_fi", fetch_adsbfi_flights),
+    ("adsb_lol_live", fetch_adsb_lol_flights),
     ("nexrad_level2", fetch_nexrad_level2),
     ("nws_alerts", fetch_nws_alerts),
     ("faa_tfr", fetch_faa_tfr),
@@ -83,10 +98,35 @@ CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] 
     ("airnow", fetch_airnow),
     ("open_meteo_lightning", fetch_open_meteo_lightning),
     ("celestrak", fetch_celestrak_passes),
+    ("ofac_sdn", fetch_ofac_sdn),
 ]
 
-def _rebuild_alerts(dataset: str, now: datetime) -> list[dict[str, Any]]:
-    alerts = build_alerts_from_events(get_event_rows(dataset), now)
+def _rebuild_alerts(
+    dataset: str,
+    now: datetime,
+    dynamic_regions: list[dict[str, Any]] | None = None,
+    extra_alerts: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    rows = get_event_rows(dataset)
+    if dataset == "live":
+        local_rows = [
+            row
+            for row in rows
+            if (row["scope"] if "scope" in row.keys() else "local") != "global"
+        ]
+        alerts = build_alerts_from_events(local_rows, now)
+        alerts.extend(build_dynamic_alerts(dynamic_regions or [], now))
+        alerts.extend(extra_alerts or [])
+        alerts.sort(
+            key=lambda alert: (
+                1 if alert["tier"] == "multi-source" else 0,
+                alert["score"],
+                alert["window_end"],
+            ),
+            reverse=True,
+        )
+    else:
+        alerts = build_alerts_from_events(rows, now)
     delete_alert_rows(dataset)
     insert_alerts(dataset, alerts)
     return alerts
@@ -112,7 +152,19 @@ def run_live_ingest() -> dict[str, Any]:
                 )
             finished = utcnow()
             stored = 0
-            if result.status == "ok" and result.events:
+            if (
+                result.status == "ok"
+                and isinstance(result.data, dict)
+                and result.data.get("kind") == "watchlist"
+            ):
+                if not result.data.get("cached"):
+                    stored = replace_watchlist(
+                        "live",
+                        str(result.data.get("list_id") or source),
+                        list(result.data.get("entries") or []),
+                        now,
+                    )
+            elif result.status == "ok" and result.events:
                 stored = upsert_events("live", result.events, now)
             if result.status == "ok":
                 try:
@@ -169,12 +221,20 @@ def run_live_ingest() -> dict[str, Any]:
                 fetched_at=finished,
                 raw_observed_at=raw_observed_at,
             )
+            ops_data = result.data
+            if isinstance(result.data, dict) and result.data.get("kind") == "watchlist":
+                ops_data = {
+                    key: value
+                    for key, value in result.data.items()
+                    if key != "entries"
+                }
+                ops_data["entry_count"] = stored
             record_connector_ops(
                 "live",
                 source,
                 status=result.status,
                 message=result.message,
-                data=result.data,
+                data=ops_data,
                 raw_timestamp=to_iso(raw_observed_at) if raw_observed_at else None,
                 fetched_at=finished,
             )
@@ -190,33 +250,49 @@ def run_live_ingest() -> dict[str, Any]:
             )
 
     prune_events("live", older_than_days=7, now=now)
-    alerts = _rebuild_alerts("live", now)
-    multi = sum(1 for alert in alerts if alert["tier"] == "multi-source")
+    dynamic_regions = build_dynamic_regions(get_event_rows("live"), now)
+    replace_dynamic_regions("live", dynamic_regions, now)
+    part7_promoted: list[dict[str, Any]] = []
+    part8_promoted: list[dict[str, Any]] = []
+    part9_promoted: list[dict[str, Any]] = []
     try:
         part7_result = run_part7_analysis("live", now=now)
-        proxy_alerts = len(part7_result["promoted_alerts"])
+        part7_promoted = list(part7_result["promoted_alerts"])
+        proxy_alerts = len(part7_promoted)
         proxy_suppressed = len(part7_result["suppressed_alerts"])
     except Exception:
         proxy_alerts = 0
         proxy_suppressed = 0
     try:
         part8_result = run_part8_analysis("live", now=now)
-        radar_alerts = len(part8_result["promoted_alerts"])
+        part8_promoted = list(part8_result["promoted_alerts"])
+        radar_alerts = len(part8_promoted)
         radar_suppressed = len(part8_result["suppressed_alerts"])
     except Exception:
         radar_alerts = 0
         radar_suppressed = 0
     try:
         part9_result = run_part9_analysis("live", now=now)
-        context_alerts = len(part9_result["promoted_alerts"])
+        part9_promoted = list(part9_result["promoted_alerts"])
+        context_alerts = len(part9_promoted)
         context_suppressed = len(part9_result["suppressed_alerts"])
     except Exception:
         context_alerts = 0
         context_suppressed = 0
+    unified_alerts = unify_part_alerts(
+        part7_promoted,
+        part8_promoted,
+        part9_promoted,
+        now=now,
+        dynamic_regions=dynamic_regions,
+    )
+    alerts = _rebuild_alerts("live", now, dynamic_regions, unified_alerts)
+    multi = sum(1 for alert in alerts if alert["tier"] == "multi-source")
     return {
         "finished_at": to_iso(utcnow()),
         "connectors": results,
         "events_24h": len(list_events("live", since_hours=PIR["lookback_hours"], now=now)),
+        "dynamic_regions": len(dynamic_regions),
         "alerts": len(alerts),
         "multi_source_alerts": multi,
         "proxy_observations_logged": proxy_logged,
@@ -268,15 +344,27 @@ def _build_data_gaps(mode: str, runs: list[dict[str, Any]]) -> list[str]:
     return gaps
 
 
-def _with_region_id(alert: dict[str, Any]) -> dict[str, Any]:
-    """Attach a region id, including for old stored alerts without one."""
+def _with_region_id(
+    alert: dict[str, Any],
+    dynamic_regions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Attach a region id, keeping active automatic-region ids."""
+    dynamic_ids = {region["id"] for region in (dynamic_regions or [])}
+    stored = alert.get("region_id")
+    if stored in dynamic_ids:
+        return alert
     lat, lon = alert.get("lat"), alert.get("lon")
     if lat is not None and lon is not None:
         alert["region_id"] = region_id_for_point(lat, lon) or GLOBAL_WATCH_REGION_ID
     else:
-        stored = alert.get("region_id")
         alert["region_id"] = stored if stored in REGION_BY_ID else PRIMARY_REGION_ID
     return alert
+
+
+def get_live_dynamic_regions() -> list[dict[str, Any]]:
+    """Return active automatic regions for the live dataset."""
+    init_db()
+    return list_dynamic_regions("live", utcnow())
 
 
 def get_overview(mode: str = "demo") -> dict[str, Any]:
@@ -286,14 +374,47 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
     if mode == "demo":
         seed_demo_if_needed()
     now = utcnow()
-    events = list_events(mode, since_hours=PIR["lookback_hours"], now=now, limit=500)
-    alerts = [_with_region_id(alert) for alert in load_alerts(mode, now)]
+    dynamic_regions = list_dynamic_regions("live", now) if mode == "live" else []
+    if mode == "live":
+        local_events = list_events(
+            mode, since_hours=PIR["lookback_hours"], now=now, limit=500, scope="local"
+        )
+        dynamic_event_ids = sorted(
+            {
+                event_id
+                for region in dynamic_regions
+                for event_id in region.get("event_ids") or []
+            }
+        )
+        dynamic_events = get_events_by_ids(mode, dynamic_event_ids, now=now)
+        events = sorted(
+            local_events + dynamic_events,
+            key=lambda item: item["observed_at"],
+            reverse=True,
+        )[:500]
+    else:
+        events = list_events(mode, since_hours=PIR["lookback_hours"], now=now, limit=500)
+    alerts = [
+        _with_region_id(alert, dynamic_regions)
+        for alert in load_alerts(mode, now)
+    ]
     # Keep the view inside the PIR lookback even if an old alert row survived.
     alerts = [
         alert
         for alert in alerts
         if (now.timestamp() - _iso_ts(alert["window_end"])) <= PIR["lookback_hours"] * 3600 + 60
     ]
+    if mode == "live":
+        allowed_region_ids = (set(REGION_BY_ID) - {GLOBAL_WATCH_REGION_ID}) | {
+            region["id"] for region in dynamic_regions
+        }
+        alerts = [
+            alert
+            for alert in alerts
+            if alert.get("region_id") in allowed_region_ids
+            or str((alert.get("score_breakdown") or {}).get("program") or "")
+            in {"part7", "part8", "part9"}
+        ]
     multi = [alert for alert in alerts if alert["tier"] == "multi-source"]
     signals = [alert for alert in alerts if alert["tier"] != "multi-source"]
     runs = latest_runs(mode)
@@ -305,6 +426,9 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
     nonspatial = sum(1 for event in events if event["location_precision"] != "point")
     sources_in_view = len({event["source"] for event in events})
     latest_observation = max((event["observed_at"] for event in events), default=None)
+
+    watchlist_count = count_watchlist(mode) if mode == "live" else 0
+    watchlist_sample = list_watchlist(mode, limit=8) if mode == "live" else []
 
     run_by_source = {run["source"]: run for run in runs}
     sources = []
@@ -349,10 +473,19 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
             "latest_observation": latest_observation,
             "data_gaps": len(gaps),
             "nonspatial_events": nonspatial,
+            "dynamic_regions": len(dynamic_regions),
+            "watchlist_entries": watchlist_count,
         },
         "alerts": multi,
         "signals": signals,
         "events": events,
+        "dynamic_regions": dynamic_regions,
+        "watchlist": {
+            "count": watchlist_count,
+            "sample": watchlist_sample,
+            "source": "ofac_sdn",
+            "note": "Sanctions watchlist for name screening only; a name match is not identity proof.",
+        },
         "category_counts": counts_by_category,
         "runs": runs,
         "sources": sources,
@@ -362,6 +495,8 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
             "Seismic signals are weak corroboration in this tectonic AOI.",
             "Multiple items from one feed count once for tiering.",
             "AOI-scoped feeds corroborate in time only; they have no point geometry.",
+            "Automatic regions come from global FIRMS and USGS/EMSC clusters only; nearby natural-hazard and news items are context labels and do not add to the score.",
+            "Part 7/8/9 promoted cues are merged into this stream; their detailed pages keep the domain-specific evidence.",
         ],
     }
 

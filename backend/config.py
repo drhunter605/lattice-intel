@@ -98,41 +98,43 @@ SOURCE_CATALOG = [
         "license": "NASA open data",
         "url": "https://firms.modaps.eosdis.nasa.gov/",
         "note": (
-            "Hotspots are clustered within 20 km and 2 h. A thermal hit is "
-            "never classified as a strike; it can be fire, flare, or industry. "
-            "A free FIRMS_MAP_KEY enables the smaller AOI-bbox query."
+            "Hotspots are clustered within 20 km and 2 h. The keyless global file "
+            "feeds automatic regions from significant clusters outside the static "
+            "packs (3+ hotspots or FRP >= 15 MW). A thermal hit is never classified "
+            "as a strike; it can be fire, flare, or industry."
         ),
     },
     {
         "id": "usgs_quake",
         "name": "USGS Earthquake Catalog",
-        "feed": "ComCat GeoJSON",
+        "feed": "ComCat GeoJSON (global M2.5+ query)",
         "category": "seismic",
-        "role": "Shallow seismic proxy",
+        "role": "Global seismic event summary",
         "status": "wired",
         "auth": "None",
         "cadence": "Poll 30 min",
         "license": "Public domain (USGS)",
         "url": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php",
         "note": (
-            "In this AOI, seismicity is tectonically common. Earthquakes are "
-            "weighted down and cannot create a multi-source tier alone."
+            "Global M2.5+ events feed automatic regions. In static tectonic AOIs, "
+            "seismicity is common and stays weak corroboration. Earthquakes have "
+            "natural and industrial causes."
         ),
     },
     {
         "id": "emsc_quake",
         "name": "EMSC Seismic Portal",
-        "feed": "FDSN event query (GeoJSON)",
+        "feed": "FDSN event query (global GeoJSON)",
         "category": "seismic",
-        "role": "Seismic event summary cross-check",
+        "role": "Global seismic event summary cross-check",
         "status": "wired",
         "auth": "None",
         "cadence": "Poll 30 min",
         "license": "EMSC public seismic data; cite EMSC",
         "url": "https://www.seismicportal.eu/",
         "note": (
-            "Added by Part 7. Event summaries only: magnitude, depth and location. "
-            "No waveform or station data is requested."
+            "Global M2.5+ event summaries feed automatic regions. Magnitude, "
+            "depth and location only; no waveform or station data is requested."
         ),
     },
     {
@@ -243,9 +245,9 @@ SOURCE_CATALOG = [
         "license": "ODbL 1.0 + daily GitHub archives",
         "url": "https://adsb.lol/",
         "note": (
-            "2026 override replaces ADS-B Exchange. Primary free ADS-B slot; "
-            "daily GitHub archives under ODbL 1.0. Reference only, not wired "
-            "into PIR-01 or Part 4."
+            "2026 override replaces ADS-B Exchange. Reference row for the daily "
+            "GitHub archives and quotas; the live point API is wired separately "
+            "as adsb_lol_live for five fixed zones. Part 4 remains reference."
         ),
     },
     {
@@ -297,6 +299,102 @@ SOURCE_CATALOG = [
         "note": (
             "2026 ADS-B override. Adds ACARS/VDL2/HFDL/SATCOM/ADS-C datalinks. "
             "Part 4 stub slot; no datalink text is collected."
+        ),
+    },
+    {
+        "id": "baro_pressure",
+        "name": "Open-Meteo surface pressure (Part 7)",
+        "feed": "Hourly model surface pressure at AOI stations",
+        "category": "other",
+        "role": "Barometric pressure proxy for acoustic/blast fusion",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min",
+        "license": "Free non-commercial API; attribution required",
+        "url": "https://open-meteo.com/en/docs",
+        "note": (
+            "Gridded model output, not a local barometer. Logged to proxy_observations "
+            "for Part 7 rolling-baseline pressure checks; a weather front suppresses the cue."
+        ),
+    },
+    {
+        "id": "swpc_dst",
+        "name": "NOAA SWPC / Kyoto Dst",
+        "feed": "Kyoto Dst geomagnetic index",
+        "category": "space",
+        "role": "Space-weather filter",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min under the shared swpc_kp policy",
+        "license": "NOAA open data / WDC Kyoto",
+        "url": "https://www.swpc.noaa.gov/products/planetary-k-index",
+        "note": (
+            "Global storm context only. A storm suppresses RF/GNSS/outage candidates; "
+            "Dst is not an event cue."
+        ),
+    },
+    {
+        "id": "gdacs_rss",
+        "name": "GDACS RSS",
+        "feed": "Global disaster alert RSS (24 h)",
+        "category": "other",
+        "role": "Natural-hazard context for automatic regions",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min",
+        "license": "Public domain (GDACS / European Commission)",
+        "url": "https://www.gdacs.org/",
+        "note": (
+            "Stores global natural-hazard points as context only. They label nearby "
+            "automatic regions and are never classified as strikes or conflict events."
+        ),
+    },
+    {
+        "id": "nasa_eonet",
+        "name": "NASA EONET v3",
+        "feed": "Natural events API (open events, 7-day query)",
+        "category": "other",
+        "role": "Natural-hazard context for automatic regions",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min",
+        "license": "NASA open data",
+        "url": "https://eonet.gsfc.nasa.gov/",
+        "note": (
+            "Stores recent point-geometry natural events as context only; context labels "
+            "do not turn thermal or seismic clusters into strike attributions."
+        ),
+    },
+    {
+        "id": "adsb_lol_live",
+        "name": "adsb.lol (live point API)",
+        "feed": "Community ADS-B point API (100 nm zones)",
+        "category": "air",
+        "role": "Air order-of-battle proxy",
+        "status": "wired",
+        "auth": "Keyless; 500 requests/day, 1,000/day with free key",
+        "cadence": "Poll 30 min via fetch_with_guard; 5 fixed zones",
+        "license": "ODbL 1.0; attribution to adsb.lol required",
+        "url": "https://adsb.lol/",
+        "note": (
+            "Third live ADS-B feed alongside OpenSky and adsb.fi, reusing the same "
+            "military/emergency filter. The daily archive row remains reference only."
+        ),
+    },
+    {
+        "id": "ofac_sdn",
+        "name": "OFAC SDN List",
+        "feed": "SDN CSV bulk export",
+        "category": "context",
+        "role": "Sanctions watchlist for name screening",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Daily bulk sync through the Part 6 guard",
+        "license": "US government public domain",
+        "url": "https://sanctionslistservice.ofac.treas.gov/",
+        "note": (
+            "Loaded into the live watchlist for name screening. A name match is a "
+            "screening lead, not identity proof or a finding; no automatic attribution."
         ),
     },
     {
@@ -476,7 +574,7 @@ MULTI_INT_SOURCES = [
     {"id": "earthscope", "module": "MASINT", "name": "EarthScope Consortium API", "status": "reference", "access": "Free IdM + bearer token", "license": "EarthScope terms, cite", "note": "Beta OpenAPI seismic supplement to USGS. Not wired in v0.2."},
     {"id": "safecast_openaq", "module": "MASINT", "name": "Safecast + OpenAQ", "status": "reference", "access": "Safecast CSV/API; OpenAQ API (2026 provenance rules)", "license": "Safecast CC0; OpenAQ per source", "note": "Radiation and air-quality spikes for the MASINT ACH queue. Not wired in v0.2."},
     {"id": "wyvern_constellr", "module": "MASINT", "name": "Wyvern + Constellr sample data", "status": "reference", "access": "Sample scenes", "license": "Wyvern CC BY 4.0; Constellr sample terms", "note": "Hyperspectral (5.3 m, 110+ bands) and sample thermal LST. Analyst-pulled, not live."},
-    {"id": "opensanctions_ofac", "module": "FININT", "name": "OpenSanctions + OFAC SDN static lists", "status": "reference", "access": "OpenSanctions bulk/MCP; OFAC SLS keyless SDN CSV/XML", "license": "OpenSanctions terms; OFAC public domain", "note": "Screening targets for the shadow-fleet trigger. Demo uses a synthetic match, not a real designation."},
+    {"id": "opensanctions_ofac", "module": "FININT", "name": "OpenSanctions + OFAC SDN static lists", "status": "reference", "access": "OpenSanctions bulk/MCP; OFAC SLS keyless SDN CSV/XML", "license": "OpenSanctions terms; OFAC public domain", "note": "OpenSanctions stays reference. OFAC SDN bulk CSV is wired separately as ofac_sdn in the live watchlist for name screening. Demo uses a synthetic match, not a real designation."},
     {"id": "gleif", "module": "FININT", "name": "GLEIF LEI", "status": "reference", "access": "Keyless, CORS, parent trees", "license": "CC0", "note": "Ownership and parent resolution. Planned step from IMO/owner to corporate hierarchy."},
     {"id": "us_records", "module": "FININT", "name": "SEC EDGAR / USAspending / Federal Register / Grants.gov / FiscalData / api.data.gov", "status": "reference", "access": "Keyless JSON/XBRL; free api.data.gov key for SAM.gov, Census, FRED, BLS, Congress.gov", "license": "US government public data", "note": "Ownership, filings, awards and sanctions context. Not included in v0.2."},
     {"id": "icij", "module": "FININT", "name": "ICIJ Offshore Leaks", "status": "reference", "access": "Bulk database", "license": "ODbL / CC BY-SA, cite ICIJ", "note": "810k+ offshore entities for fuzzy ownership matching. Bulk data is not bundled."},

@@ -151,7 +151,9 @@
     if (n.includes('IODA')) return 'IODA';
     if (n.startsWith('USGS')) return 'USGS';
     if (n.includes('Cloudflare')) return 'CF Radar';
-    if (n.startsWith('adsb')) return 'adsb.lol';
+    if (n.startsWith('adsb.fi')) return 'adsb.fi';
+    if (n.startsWith('adsb.lol')) return 'adsb.lol';
+    if (n.startsWith('OpenSky')) return 'OpenSky';
     if (n.startsWith('CelesTrak')) return 'CelesTrak';
     if (n.startsWith('Copernicus')) return 'Copernicus';
     if (n.startsWith('ACLED')) return 'ACLED/UCDP';
@@ -377,13 +379,14 @@
     drawAreas.forEach((area) => {
       const selected = area.id === state.selectedAreaId;
       const isPrimary = primary && area.id === primary.id;
+      const isDynamic = area.kind === 'dynamic';
       const polygon = L.polygon(area.polygon, {
-        color: selected ? '#ff9c85' : '#d4dfda',
-        weight: selected ? 2 : 1,
-        opacity: selected ? 0.95 : (isPrimary ? 0.5 : 0.3),
-        dashArray: '3 6',
-        fillColor: selected ? '#ff6b4b' : '#d6f36a',
-        fillOpacity: selected ? 0.075 : 0.024,
+        color: selected ? '#ff9c85' : (isDynamic ? '#f3c969' : '#d4dfda'),
+        weight: selected ? 2 : (isDynamic ? 1.4 : 1),
+        opacity: selected ? 0.95 : (isDynamic ? 0.72 : (isPrimary ? 0.5 : 0.3)),
+        dashArray: isDynamic ? '7 4' : '3 6',
+        fillColor: selected ? '#ff6b4b' : (isDynamic ? '#f3c969' : '#d6f36a'),
+        fillOpacity: selected ? 0.075 : (isDynamic ? 0.05 : 0.024),
         interactive: true,
         className: 'area-shape',
       });
@@ -396,9 +399,11 @@
       const center = area.center && area.center.lat != null && area.center.lon != null
         ? { lat: Number(area.center.lat), lon: Number(area.center.lon) }
         : (() => { const c = polygon.getBounds().getCenter(); return { lat: c.lat, lon: c.lng }; })();
-      const label = isPrimary && area.pir_id
-        ? `${area.pir_id} AOI · OPEN AREA REPORT`
-        : `${areaLabel(area)} · OPEN AREA REPORT`;
+      const label = isDynamic
+        ? `AUTO REGION · ${areaLabel(area)}`
+        : (isPrimary && area.pir_id
+          ? `${area.pir_id} AOI · OPEN AREA REPORT`
+          : `${areaLabel(area)} · OPEN AREA REPORT`);
       const labelMarker = L.marker([center.lat, center.lon], {
         icon: L.divIcon({
           className: 'aoi-icon',
@@ -493,7 +498,9 @@
     if (eyebrow) {
       eyebrow.textContent = area.pir_id
         ? `${area.pir_id} / GEOINT VIEW`
-        : `${area.kind === 'calibration' ? 'CALIBRATION' : 'AREA'} / GEOINT VIEW`;
+        : (area.kind === 'dynamic'
+          ? 'AUTOMATIC REGION / GEOINT VIEW'
+          : `${area.kind === 'calibration' ? 'CALIBRATION' : 'AREA'} / GEOINT VIEW`);
     }
   }
 
@@ -799,8 +806,10 @@
     (alert.events || []).forEach((event) => {
       if (!seen.has(event.source)) seen.set(event.source, { name: event.source_name, category: event.category });
     });
-    (alert.sources || []).forEach((sourceId) => {
-      if (!seen.has(sourceId)) seen.set(sourceId, { name: sourceId, category: alert.primary_category });
+    (alert.sources || []).forEach((sourceId, index) => {
+      const label = Array.isArray(alert.source_names) && alert.source_names[index]
+        ? alert.source_names[index] : sourceId;
+      if (!seen.has(sourceId)) seen.set(sourceId, { name: label, category: alert.primary_category });
     });
     return Array.from(seen.values()).map((info) =>
       `<span class="src-tag" title="${esc(info.name)}"><i style="--cat:${catColor(info.category)}"></i>${esc(shortSourceName(info.name))}</span>`
@@ -883,6 +892,45 @@
     $('#anomaly-list').innerHTML = shown.map((alert) => alertCardHtml(alert, true)).join('');
   }
 
+  function renderDynamicRegions() {
+    const block = $('#dynamic-region-block');
+    const host = $('#dynamic-region-list');
+    const count = $('#dynamic-region-count');
+    if (!block || !host) return;
+    const regions = regionAreas().filter((area) => area.kind === 'dynamic');
+    block.hidden = regions.length === 0;
+    if (count) count.textContent = String(regions.length);
+    host.innerHTML = regions.map((area) => {
+      const multi = (area.categories || []).length >= 2;
+      const metrics = area.metrics || {};
+      const hazards = Array.isArray(metrics.hazard_labels) ? metrics.hazard_labels : [];
+      const contextCount = Number(metrics.context_events || 0);
+      const detail = `${metrics.thermal_hotspots || 0} hotspot(s) · ${metrics.seismic_events || 0} quake(s)`
+        + (contextCount ? ` · ${contextCount} context` : '')
+        + (hazards.length ? ` · Natural hazard: ${hazards.join(', ')}` : '');
+      return `<button class="alert-card dynamic-region-card" type="button" data-area-id="${esc(area.id)}" aria-pressed="${area.id === state.selectedAreaId}">
+        <span class="alert-top"><span class="tier-chip ${multi ? 'multi-source' : 'unconfirmed'}">${multi ? '<i></i>Auto · multi-domain' : 'Auto · single domain'}</span><span class="nearby-dist">${esc(area.score ?? 0)}/100</span></span>
+        <span class="alert-title">${esc(areaLabel(area))}</span>
+        <span class="alert-loc">${ICON_PIN}${esc(detail)}</span>
+      </button>`;
+    }).join('');
+  }
+
+  function renderWatchlist() {
+    const block = $('#watchlist-block');
+    const host = $('#watchlist-list');
+    const count = $('#watchlist-count');
+    if (!block || !host || !state.data) return;
+    const watch = state.data.watchlist || {};
+    const sample = Array.isArray(watch.sample) ? watch.sample : [];
+    const total = Number(watch.count || 0);
+    block.hidden = total === 0;
+    if (count) count.textContent = String(total);
+    host.innerHTML = sample.map((entry) => `<div class="layer-row source-row" title="${esc(entry.summary || '')}">
+        <span class="layer-row-body"><span class="layer-row-name">${esc(entry.name)}</span><span class="layer-row-sub">${esc([entry.entity_type, entry.program].filter(Boolean).join(' · ') || 'OFAC SDN')}</span></span>
+      </div>`).join('');
+  }
+
   function renderLegend() {
     const data = state.data;
     const pointCats = [...new Set(visibleEvents().filter((event) => event.location_precision === 'point').map((event) => event.category))];
@@ -928,7 +976,7 @@
     const allEvents = alert.events || [];
     const shown = allEvents.slice(0, 10);
     const more = allEvents.length > shown.length
-      ? `<p class="evidence-more">Showing the latest ${shown.length} of ${allEvents.length} raw AOI-scoped items.</p>`
+      ? `<p class="evidence-more">Showing the latest ${shown.length} of ${allEvents.length} evidence item(s).</p>`
       : '';
     const items = shown.map((event) => {
       const color = catColor(event.category);
@@ -1010,8 +1058,10 @@
     const multi = incidents.filter((alert) => alert.tier === 'multi-source').length;
     const unconfirmed = incidents.length - multi;
     const rawCount = areaRawCount(area);
+    const metrics = area.metrics || {};
+    const hazardLabels = Array.isArray(metrics.hazard_labels) ? metrics.hazard_labels : [];
     const gaps = (area.local_gaps && area.local_gaps.length ? area.local_gaps : ((state.data && state.data.data_gaps) || [])).slice(0, 3);
-    const kindLabel = area.kind === 'calibration' ? 'Calibration pack' : area.kind === 'hot_zone' ? 'Hot zone' : area.kind === 'global_watch' ? 'Global watch' : 'Area';
+    const kindLabel = area.kind === 'calibration' ? 'Calibration pack' : area.kind === 'hot_zone' ? 'Hot zone' : area.kind === 'dynamic' ? 'Automatic region' : area.kind === 'global_watch' ? 'Global watch' : 'Area';
     const hasGeometry = Array.isArray(area.polygon) && area.polygon.length >= 3;
     const placeNames = (area.places || []).map((place) => place.name).filter(Boolean);
     host.innerHTML = `
@@ -1029,10 +1079,12 @@
         </div>
         <p class="detail-summary">${esc(area.question || area.intent || '')}</p>
         ${placeNames.length ? `<p class="area-places"><span class="eyebrow">Reference places</span>${esc(placeNames.join(' · '))}</p>` : ''}
+        ${hazardLabels.length ? `<p class="area-places"><span class="eyebrow">Natural hazard context</span>${esc(hazardLabels.join(' · '))} — context only, not a strike attribution.</p>` : ''}
         <div class="area-facts">
           <span><b>${multi}</b> multi-source</span>
           <span><b>${unconfirmed}</b> unconfirmed</span>
           <span><b>${rawCount}</b> raw points</span>
+          ${area.kind === 'dynamic' ? `<span><b>${Number(metrics.context_events || 0)}</b> nearby context</span>` : ''}
         </div>
         ${hasGeometry ? `<button class="area-map-btn" type="button" data-action="fit-area" data-area-id="${esc(area.id)}">Fit area on map</button>` : ''}
         <p class="area-map-note">${hasGeometry ? 'The map shows all incidents and raw points in this area.' : 'Unmatched points outside the enabled packs stay in the global watch view.'}</p>
@@ -1043,7 +1095,7 @@
         <section class="detail-section">
           <h3>Area gaps</h3>
           <ul class="detail-gaps">${gaps.map((gap) => `<li>${esc(gap)}</li>`).join('')}</ul>
-          <p class="caveat-line">${hasGeometry ? 'Static area boundary is reference geometry, not telemetry. Click any incident to open its report and keep the map on this area.' : 'Global watch shows unmatched signals outside the enabled packs. It is not a geographic boundary. Click any incident to open its report.'}</p>
+          <p class="caveat-line">${hasGeometry ? (area.kind === 'dynamic' ? 'Automatic region boundary is generated from clustered global FIRMS and USGS/EMSC events. It drops off when the cluster falls below threshold; click any incident to open its report.' : 'Static area boundary is reference geometry, not telemetry. Click any incident to open its report and keep the map on this area.') : 'Global watch shows unmatched signals outside the enabled packs. It is not a geographic boundary. Click any incident to open its report.'}</p>
         </section>
       </div>`;
   }
@@ -3472,6 +3524,8 @@
     renderPir();
     renderSources();
     renderFeeds();
+    renderDynamicRegions();
+    renderWatchlist();
     renderDetail();
     renderLegend();
     renderLayerPanel();
@@ -3491,6 +3545,10 @@
 
   function applyOverview(data, keepSelection = false) {
     state.data = data;
+    if (Array.isArray(data.dynamic_regions)) {
+      const base = (state.regions || []).filter((region) => region && region.kind !== 'dynamic');
+      state.regions = [...base, ...data.dynamic_regions];
+    }
     const alerts = allAlerts();
     if (!keepSelection || !alerts.some((alert) => alert.id === state.selectedId)) {
       state.selectedId = null;
@@ -3538,7 +3596,9 @@
   async function loadRegions() {
     try {
       const payload = await fetchJSON('/api/regions');
-      state.regions = Array.isArray(payload.regions) ? payload.regions : [];
+      const staticRegions = Array.isArray(payload.regions) ? payload.regions : [];
+      const dynamicRegions = Array.isArray(payload.dynamic_regions) ? payload.dynamic_regions : [];
+      state.regions = [...staticRegions, ...dynamicRegions];
       state.primaryRegionId = payload.primary_region_id || null;
     } catch (_) {
       state.regions = [];
@@ -3763,6 +3823,10 @@
       if (!chip) return;
       state.anomalyFilter = chip.dataset.anomalyFilter;
       renderFeeds();
+    });
+    $('#dynamic-region-list')?.addEventListener('click', (event) => {
+      const card = event.target.closest('[data-area-id]');
+      if (card) selectArea(card.dataset.areaId);
     });
     $('#source-list')?.addEventListener('change', (event) => {
       const input = event.target.closest('input[data-source]');

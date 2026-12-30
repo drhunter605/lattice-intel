@@ -13,8 +13,8 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .brief import build_brief
 from .config import FRONTEND_DIR, PIR
-from .db import get_snapshot
-from .ingest import get_overview, run_live_ingest
+from .db import count_watchlist, get_snapshot, list_watchlist
+from .ingest import get_live_dynamic_regions, get_overview, run_live_ingest
 from .part3 import get_hub, run_er, submit_feedback
 from .part4 import get_part4
 from .part5 import get_part5
@@ -87,12 +87,58 @@ def regions() -> dict:
         "intent",
         "local_gaps",
     )
+    dynamic_fields = (
+        "id",
+        "pir_id",
+        "name",
+        "kind",
+        "aoi_name",
+        "polygon",
+        "bbox",
+        "center",
+        "places",
+        "question",
+        "intent",
+        "local_gaps",
+        "score",
+        "categories",
+        "sources",
+        "event_ids",
+        "metrics",
+        "rationale",
+        "window_start",
+        "window_end",
+        "updated_at",
+        "expires_at",
+    )
     return {
         "primary_region_id": PRIMARY_REGION_ID,
         "regions": [
             {field: region[field] for field in fields if field in region}
             for region in REGIONS
         ],
+        "dynamic_regions": [
+            {field: region[field] for field in dynamic_fields if field in region}
+            for region in get_live_dynamic_regions()
+        ],
+    }
+
+
+@app.get("/api/watchlist")
+def watchlist(
+    mode: str = Query("live", pattern="^(demo|live)$"),
+    q: str = Query("", max_length=120),
+    limit: int = Query(50, ge=1, le=200),
+) -> dict:
+    if mode == "demo":
+        return {"mode": mode, "count": 0, "matched": 0, "query": q, "entries": []}
+    entries = list_watchlist(mode, q, limit)
+    return {
+        "mode": mode,
+        "count": count_watchlist(mode),
+        "matched": len(entries),
+        "query": q,
+        "entries": entries,
     }
 
 

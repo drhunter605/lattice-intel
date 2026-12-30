@@ -108,6 +108,7 @@ def _event_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "url": row["url"],
         "location_precision": row["location_precision"],
         "location_name": row["location_name"],
+        "scope": row["scope"] if "scope" in row.keys() else "local",
         "raw": json.loads(row["raw_json"] or "{}"),
     }
 

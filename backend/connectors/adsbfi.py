@@ -68,6 +68,9 @@ def normalize_adsbfi_payload(
     payload: Any,
     zone: dict[str, Any],
     now: datetime | None = None,
+    *,
+    source: str = "adsb_fi",
+    ourl: str = ADSB_FI_URL,
 ) -> tuple[list[Any], int]:
     """Return flagged flight events and the count of scanned aircraft."""
     now = now or utcnow()
@@ -98,8 +101,12 @@ def normalize_adsbfi_payload(
         speed_label = f"{speed_kt:.0f} kt" if speed_kt is not None else ""
         hex_id = str(item.get("hex") or "").strip().lower()
         event = make_flight_event(
-            source="adsb_fi",
-            url=f"https://globe.adsb.fi/?icao={hex_id}" if hex_id else ADSB_FI_URL,
+            source=source,
+            url=(
+                f"https://globe.adsb.fi/?icao={hex_id}"
+                if source == "adsb_fi" and hex_id
+                else (f"{ourl.rstrip('/')}/?icao={hex_id}" if hex_id else ourl)
+            ),
             zone=str(zone.get("name") or zone.get("id") or "adsb.fi zone"),
             observed_at=observed_at,
             now=now,

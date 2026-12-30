@@ -8,7 +8,7 @@ from typing import Any
 from ..config import PIR
 from ..http_guard import HttpClient
 from ..models import NormalizedEvent
-from ..normalize import utcnow
+from ..normalize import in_bbox, utcnow
 from .base import ConnectorResult
 
 UTC = timezone.utc
@@ -27,7 +27,7 @@ def normalize_usgs_geojson(payload: dict[str, Any], now: datetime | None = None)
             depth = float(coords[2]) if len(coords) > 2 and coords[2] is not None else None
         except (KeyError, TypeError, ValueError):
             continue
-        place = str(props.get("place") or PIR["aoi_name"])
+        place = str(props.get("place") or "Unknown location")
         mag_type = str(props.get("magType") or "M")
         title = str(props.get("title") or f"M {mag:.1f} earthquake — {place}")
         depth_text = f"{depth:.0f} km depth" if depth is not None else "unknown depth"
@@ -48,6 +48,7 @@ def normalize_usgs_geojson(payload: dict[str, Any], now: datetime | None = None)
                 url=str(props.get("url") or "https://earthquake.usgs.gov/earthquakes/map/"),
                 location_name=place,
                 location_precision="point",
+                scope="local" if in_bbox(lat, lon, PIR["bbox"]) else "global",
                 raw={
                     "magnitude": mag,
                     "mag_type": mag_type,
@@ -66,19 +67,14 @@ def normalize_usgs_geojson(payload: dict[str, Any], now: datetime | None = None)
 
 def fetch_usgs(client: HttpClient, now: datetime | None = None) -> ConnectorResult:
     now = now or utcnow()
-    bbox = PIR["bbox"]
     start = now - timedelta(hours=PIR["lookback_hours"])
     params = {
         "format": "geojson",
         "starttime": start.strftime("%Y-%m-%dT%H:%M:%S"),
         "endtime": now.strftime("%Y-%m-%dT%H:%M:%S"),
-        "minlatitude": bbox["south"],
-        "maxlatitude": bbox["north"],
-        "minlongitude": bbox["west"],
-        "maxlongitude": bbox["east"],
         "minmagnitude": 2.5,
         "orderby": "time",
-        "limit": 50,
+        "limit": 500,
     }
     response = client.fetch_with_guard("usgs_quake", USGS_ENDPOINT, params, 1800)
     response.raise_for_status()
@@ -87,11 +83,11 @@ def fetch_usgs(client: HttpClient, now: datetime | None = None) -> ConnectorResu
     if not events:
         return ConnectorResult(
             status="empty",
-            message="USGS returned no M≥2.5 earthquakes inside the AOI lookback.",
+            message="USGS returned no M≥2.5 earthquakes in the global lookback.",
         )
     return ConnectorResult(
         status="ok",
-        message=f"{len(events)} earthquake(s) at or above M2.5 in the AOI.",
+        message=f"{len(events)} earthquake(s) at or above M2.5 worldwide.",
         events=events,
         fetched=len(events),
     )

@@ -126,6 +126,20 @@ PROVIDERS: list[dict[str, object]] = [
         note="Active REST rule: adsb.fi is set to the 30-minute cadence. Wired in v0.8 for the PIR AOI plus four radar station zones (5 requests per cycle; keyless personal non-commercial use).",
     ),
     _policy(
+        "adsb_lol_live", "adsb.lol live point API", requests_per_window=10,
+        note="Live ADS-B point queries for the PIR AOI plus four radar zones (5 requests per cycle; keyless 500/day limit; ODbL 1.0 attribution).",
+    ),
+    _policy(
+        "gdacs_rss", "GDACS RSS natural hazards", requests_per_window=6,
+        aliases=("gdacs",),
+        note="Keyless global natural-hazard RSS (24 h). Context only; poll at 30 minutes.",
+    ),
+    _policy(
+        "nasa_eonet", "NASA EONET v3 natural events", requests_per_window=6,
+        aliases=("eonet",),
+        note="Keyless EONET v3 open-events query. Context only; poll at 30 minutes.",
+    ),
+    _policy(
         "abusech_urlhaus", "abuse.ch URLhaus v2", requests_per_window=10,
         aliases=("urlhaus", "abusech"),
         note="Active REST rule: URLhaus v2 is set to 30 minutes. Prefer the bulk dump when available.",

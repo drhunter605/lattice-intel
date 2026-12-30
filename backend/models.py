@@ -35,6 +35,7 @@ class NormalizedEvent(BaseModel):
     url: str = ""
     location_name: str = ""
     location_precision: Literal["point", "aoi", "unknown"] = "unknown"
+    scope: Literal["local", "global"] = "local"
     raw: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("observed_at")
