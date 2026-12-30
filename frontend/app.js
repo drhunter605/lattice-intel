@@ -2530,7 +2530,7 @@
     </article>`).join('');
     return `<article class="hub-card hub-span-12">
       <div class="hub-card-head"><div><span class="eyebrow">FREE CONTEXT MODULES / HEARTBEATS + NOTICES + FILTERS</span><h2>Five proxies, then cross-domain fusion</h2></div>${hubChip('$0 PUBLIC FEEDS', 'acid')}</div>
-      <p class="hub-note">Every live poll uses the Part 6 <code>fetch_with_guard()</code> at 1,800 seconds with TTL + ETag cache. Orbital elements and notices use a 6-hour client TTL cache to keep Always Free CPU and bandwidth small.</p>
+      <p class="hub-note">Every live poll uses the Part 6 <code>fetch_with_guard()</code> at 1,800 seconds with TTL + ETag cache. Orbital elements and FAA/NGA notices use a 6-hour client TTL cache; the NWS marine alert proxy uses 1,800 s.</p>
       <div class="p7-modules p8-modules">${cards}</div>
     </article>`;
   }
@@ -2616,7 +2616,7 @@
     </tr>`).join('');
     return `<article class="hub-card hub-span-12">
       <div class="hub-card-head"><div><span class="eyebrow">FREE CONTEXT SOURCE REGISTER / $0 ONLY</span><h2>${esc(rows.length)} sources, ${esc(p.summary?.wired_sources ?? 0)} wired, ${esc(p.summary?.stub_sources ?? 0)} stub</h2></div>${hubChip('NO PAID KEY / NO WAVEFORM', 'acid')}</div>
-      <p class="hub-note">Every live source is free or keyless and polled through the guard. Stubs send no request. Keyed slots (Cloudflare Radar, OpenAQ, Sentinel-5P TROPOMI) stay stubs until a free key is supplied. EPA AirNow uses keyless public hourly files. Demo rows are synthetic only.</p>
+      <p class="hub-note">Every live source is free or keyless and polled through the guard. Stubs send no request. Keyed slots (Cloudflare Radar, OpenAQ, Sentinel-5P TROPOMI) stay stubs until a free key is supplied. EPA AirNow uses keyless public hourly files. US NWS marine alerts cover US coastal waters only as a proxy for part of the NGA MSI gap. Demo rows are synthetic only.</p>
       <div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Source</th><th>Domain</th><th>Status / cost</th><th>Access</th><th>Licence</th><th>Rule</th></tr></thead><tbody>${body}</tbody></table></div>
     </article>`;
   }

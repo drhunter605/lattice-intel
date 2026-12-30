@@ -30,6 +30,12 @@ from backend.connectors.lightning import (
     normalize_lightning_payload,
 )
 from backend.connectors.nga_msi import NGA_MSI_ENDPOINT, fetch_nga_msi, normalize_nga_msi_payload
+from backend.connectors.nws_marine import (
+    NWS_MARINE_ENDPOINT,
+    NWS_MARINE_PROXY_POINTS,
+    fetch_nws_marine,
+    normalize_nws_marine_payload,
+)
 from backend.connectors.open_meteo_air import (
     AIR_ENDPOINT,
     fetch_open_meteo_air,
@@ -106,9 +112,11 @@ class FakeClient:
     def __init__(self, responses):
         self.responses = responses if isinstance(responses, list) else [responses]
         self.calls = []
+        self.kwargs = []
 
-    def fetch_with_guard(self, provider, url, params, ttl_s):
+    def fetch_with_guard(self, provider, url, params, ttl_s, **kwargs):
         self.calls.append((provider, url, params, ttl_s))
+        self.kwargs.append(kwargs)
         if len(self.responses) == 1:
             return self.responses[0]
         return self.responses.pop(0)
@@ -211,24 +219,24 @@ def test_part9_rules_are_free_guarded_and_registered():
     assert {row["id"] for row in MONITORED_LOCATIONS} == {
         "AOI_HORMUZ", "BANDAR_ABBAS", "RAS_TANURA", "KVBX", "KAKQ", "KAMX", "KESX",
     }
-    assert len(PROXY_SOURCES) == 12
+    assert len(PROXY_SOURCES) == 13
     assert all(source["cost_usd"] == 0 for source in PROXY_SOURCES)
     assert all(source["waveform_free"] is True for source in PROXY_SOURCES)
     statuses = {source["id"]: source["status"] for source in PROXY_SOURCES}
-    for wired in ("ioda", "faa_tfr", "nga_msi", "lightning_potential", "celestrak", "open_meteo_air", "airnow"):
+    for wired in ("ioda", "faa_tfr", "nga_msi", "nws_marine", "lightning_potential", "celestrak", "open_meteo_air", "airnow"):
         assert statuses[wired] == "wired"
     for stub in ("cloudflare_radar", "noaa_glm", "openaq", "sentinel5p_tropomi"):
         assert statuses[stub] == "stub"
     assert statuses["demo_synthetic"] == "demo"
     assert all(status in {"wired", "reused"} for status in statuses.values() if status not in {"stub", "demo"})
     assert len(PROVIDER_CONFIGS) == 32
-    for provider in ("faa_tfr", "nga_msi", "open_meteo_air", "airnow", "open_meteo_lightning", "celestrak_gp"):
+    for provider in ("faa_tfr", "nga_msi", "nws_api", "open_meteo_air", "airnow", "open_meteo_lightning", "celestrak_gp"):
         policy = PROVIDER_CONFIGS[provider]
         assert policy["interval_seconds"] >= 1800
         ok, detail = validate_policy(policy)
         assert ok, detail
     root = Path(__file__).resolve().parents[1] / "backend" / "connectors"
-    for name in ("faa_tfr.py", "nga_msi.py", "open_meteo_air.py", "airnow.py", "lightning.py", "celestrak.py"):
+    for name in ("faa_tfr.py", "nga_msi.py", "nws_marine.py", "open_meteo_air.py", "airnow.py", "lightning.py", "celestrak.py"):
         text = (root / name).read_text(encoding="utf-8")
         assert "fetch_with_guard(" in text
         assert "client.get(" not in text and "requests.get(" not in text
@@ -284,6 +292,89 @@ def test_nga_msi_connector_records_503_as_error():
     )
     assert rows[0]["domain"] == "notice"
     assert rows[0]["raw"]["notice_type"] in {"NAVAL_LIVE_FIRE", "MSI_MARITIME_WARNING"}
+
+
+def test_nws_marine_proxy_uses_guard_and_records_us_only_limits(isolated_db):
+    point = NWS_MARINE_PROXY_POINTS[0]
+    payload = {
+        "features": [
+            {
+                "id": "urn:oid:test-marine-1",
+                "properties": {
+                    "id": "urn:oid:test-marine-1",
+                    "event": "Gale Warning",
+                    "messageType": "Alert",
+                    "status": "Actual",
+                    "severity": "Severe",
+                    "urgency": "Expected",
+                    "certainty": "Likely",
+                    "areaDesc": "Coastal waters off Vandenberg",
+                    "headline": "Gale Warning issued for coastal waters",
+                    "sent": "2026-12-30T11:30:00+00:00",
+                    "expires": "2026-12-31T00:00:00+00:00",
+                    "affectedZones": ["https://api.weather.gov/zones/forecast/PZZ673"],
+                },
+            },
+            {
+                "id": "non-marine",
+                "properties": {
+                    "id": "non-marine",
+                    "event": "Flood Warning",
+                    "areaDesc": "Inland county",
+                    "expires": "2026-12-31T00:00:00+00:00",
+                },
+            },
+            {
+                "id": "expired",
+                "properties": {
+                    "id": "expired",
+                    "event": "Small Craft Advisory",
+                    "areaDesc": "Old zone",
+                    "expires": "2026-12-29T00:00:00+00:00",
+                },
+            },
+        ]
+    }
+    rows = normalize_nws_marine_payload(payload, point, NOW)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["source"] == "nws_marine" and row["domain"] == "notice"
+    assert row["metric"] == "notice_active" and row["value"] == 1.0
+    assert row["location_id"] == point["station_id"]
+    assert row["lat"] == pytest.approx(point["lat"])
+    assert row["lon"] == pytest.approx(point["lon"])
+    assert row["raw"]["notice_type"] == "GALE_WARNING"
+    assert row["raw"]["proxy_for"] == "nga_msi"
+    assert row["raw"]["affected_zones"] == ["PZZ673"]
+    assert row["raw"]["scheduled_warned"] is True
+    assert "NGA MSI" in row["summary"]
+    assert "US coastal waters" in row["summary"]
+
+    client = FakeClient(
+        [
+            FakeResponse(200, payload),
+            FakeResponse(200, {"features": []}),
+            FakeResponse(200, {"features": []}),
+        ]
+    )
+    result = fetch_nws_marine(client, NOW)
+    assert result.status == "ok" and result.fetched == 1
+    assert len(client.calls) == len(NWS_MARINE_PROXY_POINTS)
+    provider, url, params, ttl = client.calls[0]
+    assert provider == "nws_api" and url == NWS_MARINE_ENDPOINT and ttl == 1800
+    assert params["status"] == "actual" and params["message_type"] == "alert"
+    assert params["point"] == f"{point['lat']:.4f},{point['lon']:.4f}"
+    assert all("User-Agent" in extra.get("headers", {}) for extra in client.kwargs)
+    assert result.data["kind"] == "context"
+    assert result.data["proxy_for"] == "nga_msi"
+    logged = log_connector_context_observations("live", result, NOW)
+    assert len(logged) == 1
+
+    empty = fetch_nws_marine(
+        FakeClient([FakeResponse(200, {"features": []})] * len(NWS_MARINE_PROXY_POINTS)),
+        NOW,
+    )
+    assert empty.status == "empty"
 
 
 def test_air_quality_and_lightning_connectors_normalize():
@@ -532,7 +623,7 @@ def test_part9_demo_api_live_api_and_db_helpers(isolated_db):
         assert data["synthetic"] is True
         assert data["summary"]["free_only"] is True
         assert data["summary"]["paid_api_count"] == 0
-        assert data["summary"]["wired_sources"] == 7
+        assert data["summary"]["wired_sources"] == 8
         assert data["summary"]["stub_sources"] == 4
         assert data["summary"]["promoted_alerts"] == 1
         assert data["summary"]["suppressed_alerts"] == 2

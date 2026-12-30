@@ -26,6 +26,7 @@ from .connectors import (
     fetch_nexrad_level2,
     fetch_nga_msi,
     fetch_nws_alerts,
+    fetch_nws_marine,
     fetch_open_meteo_air,
     fetch_open_meteo_lightning,
     fetch_opensky_flights,
@@ -71,6 +72,7 @@ CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] 
     ("nws_alerts", fetch_nws_alerts),
     ("faa_tfr", fetch_faa_tfr),
     ("nga_msi", fetch_nga_msi),
+    ("nws_marine", fetch_nws_marine),
     ("open_meteo_air", fetch_open_meteo_air),
     ("airnow", fetch_airnow),
     ("open_meteo_lightning", fetch_open_meteo_lightning),
@@ -233,9 +235,10 @@ def _build_data_gaps(mode: str, runs: list[dict[str, Any]]) -> list[str]:
         gaps.append(
             "Cloudflare Radar, adsb.lol, Copernicus imagery, OpenAQ, NOAA GLM flash counts, "
             "and Sentinel-5P TROPOMI product downloads are reference-only or stubs in v0.9. "
-            "Part 9 polls FAA TFR, NGA MSI, Open-Meteo air quality, EPA AirNow public hourly "
-            "files, Open-Meteo lightning potential, and CelesTrak GP through the Part 6 guard "
-            "at a 30-minute baseline with 6-hour caches for notices and orbital elements."
+            "Part 9 polls FAA TFR, NGA MSI, keyless US NWS marine alerts, Open-Meteo air "
+            "quality, EPA AirNow public hourly files, Open-Meteo lightning potential, and "
+            "CelesTrak GP through the Part 6 guard at a 30-minute baseline with 6-hour "
+            "caches for notices and orbital elements."
         )
         return gaps
 

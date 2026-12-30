@@ -373,7 +373,27 @@ SOURCE_CATALOG = [
         "url": "https://msi.nga.mil/",
         "note": (
             "Part 9 connector is wired, but msi.nga.mil returned HTTP 503 during "
-            "build. Errors are logged and retried at the guarded cadence."
+            "build. Errors are logged and retried at the guarded cadence. A keyless "
+            "US NWS marine alert proxy covers US coastal waters only."
+        ),
+    },
+    {
+        "id": "nws_marine",
+        "name": "US NWS marine alerts",
+        "feed": "Active alerts by offshore point (api.weather.gov)",
+        "category": "notice",
+        "role": "US coastal marine warning proxy for the NGA MSI gap",
+        "status": "wired",
+        "auth": "None; custom User-Agent required",
+        "cadence": "Poll 30 min through the shared nws_api guard policy; 1,800 s TTL",
+        "license": "NOAA public data",
+        "url": "https://www.weather.gov/documentation/services-web-api",
+        "note": (
+            "Part 9 keyless proxy for part of the missing NGA MSI notice gap. Polls "
+            "three offshore proxy points near KVBX, KAKQ, and KAMX for active NWS "
+            "marine alerts. US coastal waters only; no AOI coverage; no naval "
+            "live-fire, missile, GPS, or global maritime warning data. Zone-level "
+            "alerts often have no polygon and use the proxy point."
         ),
     },
     {

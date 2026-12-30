@@ -160,7 +160,7 @@ PROVIDERS: list[dict[str, object]] = [
     _policy(
         "nws_api", "NWS Context API", requests_per_window=20,
         aliases=("nws", "api_weather_gov"),
-        note="Part 8 weather gate. Keyless api.weather.gov alerts/active by point with a custom User-Agent: 4 station requests per 30-minute cycle.",
+        note="Part 8 weather gate and Part 9 US marine alert proxy. Keyless api.weather.gov alerts/active by point with a custom User-Agent: 4 weather-gate requests plus 3 offshore marine-proxy requests per 30-minute cycle.",
     ),
     # Bulk / delta feeds execute once daily or weekly, not on the REST loop.
     _policy(

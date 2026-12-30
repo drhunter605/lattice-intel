@@ -309,7 +309,8 @@ def get_part9(mode: str = "demo", *, now: datetime | None = None) -> dict[str, A
             "Demo mirrors the live gaps: NGA MSI is under maintenance (HTTP 503), lightning "
             "uses the Open-Meteo model proxy rather than NOAA GLM flashes, and OpenAQ, "
             "Cloudflare Radar, and Sentinel-5P TROPOMI stay stubs without free keys. AirNow "
-            "is wired through keyless public hourly files for three CONUS stations."
+            "is wired through keyless public hourly files for three CONUS stations, and a "
+            "keyless US NWS marine alert proxy covers US coastal waters only."
         )
     else:
         gaps.append(
@@ -318,7 +319,10 @@ def get_part9(mode: str = "demo", *, now: datetime | None = None) -> dict[str, A
         )
         gaps.append(
             "NGA MSI connector is wired, but msi.nga.mil is under maintenance and returned "
-            "HTTP 503. FAA TFR WFS is the live geolocated notice feed."
+            "HTTP 503. FAA TFR WFS is the live geolocated notice feed. A keyless US NWS "
+            "marine alert proxy adds active US coastal marine warnings at three offshore "
+            "proxy points (KVBX, KAKQ, KAMX), but it does not cover the AOI or global "
+            "maritime warnings and is not an NGA MSI replacement."
         )
         gaps.append(
             "Lightning uses the keyless Open-Meteo lightning-potential model proxy, not "
@@ -401,6 +405,7 @@ def get_part9(mode: str = "demo", *, now: datetime | None = None) -> dict[str, A
             "A 2.5 sigma deviation or static threshold is a lead, not confirmation of an outage, release, or attack.",
             "An active TFR or MSI notice tags a matching anomaly scheduled/warned; it does not prove the notice is the cause.",
             "Lightning suppression uses a model lightning-potential proxy, not observed NOAA GLM flashes.",
+            "US NWS marine alerts cover only US coastal waters at three offshore proxy points and are weather warnings, not NGA MSI naval, GPS, missile, or global maritime notices.",
             "Satellite pass coverage is approximate and only says whether an imaging/thermal satellite was overhead.",
             "Air-quality readings combine Open-Meteo model values with EPA AirNow ground monitors at three CONUS stations; neither is a complete local sensor network.",
             "IODA outage summaries are country-scoped; the AOI center is a labelled proxy point.",

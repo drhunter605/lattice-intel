@@ -245,11 +245,12 @@ MODULES: list[dict[str, object]] = [
         "question": "Is there a scheduled TFR, GPS test, launch corridor, or naval live-fire warning?",
         "rule": (
             "Ingest public FAA TFR GeoServer WFS notices and NGA MSI broadcast warnings with a "
-            "6-hour TTL cache. Parse active warnings for TFR, GPS-testing, rocket-launch, and "
-            "naval live-fire keywords. Matching air, maritime, or RF signal zones are tagged "
-            "scheduled/warned and are not promoted while the notice is active."
+            "6-hour TTL cache, plus a keyless US NWS marine alert proxy for US coastal waters. "
+            "Parse active warnings for TFR, GPS-testing, rocket-launch, and naval live-fire "
+            "keywords. Matching air, maritime, or RF signal zones are tagged scheduled/warned "
+            "and are not promoted while the notice is active."
         ),
-        "sources": ["faa_tfr", "nga_msi", "demo_synthetic"],
+        "sources": ["faa_tfr", "nga_msi", "nws_marine", "demo_synthetic"],
         "output": "Scheduled/warned tag and active-notice suppression.",
     },
     {
@@ -389,7 +390,19 @@ PROXY_SOURCES: list[dict[str, object]] = [
         "access": "Keyless NGA broadcast-warning API; polled every 30 min through fetch_with_guard with a 6-hour TTL cache",
         "license": "US government public data",
         "waveform_free": True,
-        "note": "Connector is wired, but msi.nga.mil returned HTTP 503 during build. It records an error and retries at the guarded cadence.",
+        "note": "Connector is wired, but msi.nga.mil returned HTTP 503 during build. It records an error and retries at the guarded cadence. The keyless US NWS marine alert proxy covers part of this gap for US coastal waters only.",
+    },
+    {
+        "id": "nws_marine",
+        "name": "US NWS marine alerts (proxy)",
+        "module": "notam_msi",
+        "domain": "notice",
+        "status": "wired",
+        "cost_usd": 0,
+        "access": "Keyless api.weather.gov alerts/active by offshore point with custom User-Agent; polled every 30 min through fetch_with_guard under the shared nws_api policy; 1,800 s TTL",
+        "license": "NOAA public data",
+        "waveform_free": True,
+        "note": "US coastal waters only. Polls three offshore proxy points near KVBX, KAKQ, and KAMX for active NWS marine alerts. No AOI/Hormuz coverage; no naval live-fire, missile, GPS, or global maritime warning data; zone-level alerts often have no polygon and use the proxy point; not an NGA MSI replacement.",
     },
     {
         "id": "lightning_potential",

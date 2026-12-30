@@ -57,7 +57,7 @@ All active REST providers in the Part 6 list use `interval_seconds = 1800`:
 | EMSC Seismic Portal | `emsc_quake` | **Wired** by Part 7; guarded; event summaries only, no waveforms |
 | Open-Meteo surface pressure | `open_meteo_pressure` | **Wired** by Part 7; guarded; keyless model pressure |
 
-Existing wired REST connectors also run at 1,800 seconds: USGS (`usgs_quake`), IODA (`ioda`), and NOAA SWPC Kp/Dst (`swpc_kp`). `swpc_dst` aliases the `swpc_kp` policy and does not add a separate row, so both Kp and Dst are polled at 1,800 seconds under that policy. Part 8 adds `nexrad_level2` (30 requests per 1,800 s) and `nws_api` (20 requests per 1,800 s). Part 9 adds `faa_tfr` (8), `nga_msi` (20), `open_meteo_air` (6), `airnow` (6), `open_meteo_lightning` (6), and `celestrak_gp` (10 requests per 1,800 s; 6-hour client TTL cache). That makes **25 REST policy rows** in total.
+Existing wired REST connectors also run at 1,800 seconds: USGS (`usgs_quake`), IODA (`ioda`), and NOAA SWPC Kp/Dst (`swpc_kp`). `swpc_dst` aliases the `swpc_kp` policy and does not add a separate row, so both Kp and Dst are polled at 1,800 seconds under that policy. Part 8 adds `nexrad_level2` (30 requests per 1,800 s) and `nws_api` (20 requests per 1,800 s). Part 9 adds `faa_tfr` (8), `nga_msi` (20), `open_meteo_air` (6), `airnow` (6), `open_meteo_lightning` (6), and `celestrak_gp` (10 requests per 1,800 s; 6-hour client TTL cache). The Part 9 `nws_marine` proxy reuses the `nws_api` policy (3 offshore proxy requests per 30-minute cycle); it adds no policy row. That makes **25 REST policy rows** in total.
 
 ### Bulk / delta feeds: once daily
 
@@ -99,7 +99,7 @@ Blocked responses use HTTP 503 for `circuit_open` / `cadence_not_due` and HTTP 4
 
 ## 2026 status and limits
 
-- **Part 6 wires no new provider; Part 7 wires three; Part 8 wires two; Part 9 wires six; OpenSky and adsb.fi flight connectors are wired.** Eighteen live connectors make network calls across 17 wired policy rows (SWPC Kp and Dst share one). The other 15 policy rows describe cadence and limits for future adapters; they are not polled.
+- **Part 6 wires no new provider; Part 7 wires three; Part 8 wires two; Part 9 wires seven; OpenSky and adsb.fi flight connectors are wired.** Nineteen live connectors make network calls across 17 wired policy rows (SWPC Kp and Dst share one; the NWS weather gate and marine proxy share `nws_api`). The other 15 policy rows describe cadence and limits for future adapters; they are not polled.
 - Free-source quotas, provider terms, and practical rate limits were recorded from the Part 6 specification. They were **not independently verified** against provider sites. Adjust limits before wiring a new provider.
 - The cache stores response bytes and ETag/Last-Modified values in SQLite. Clear or rotate the cache if a provider's terms require it.
 - The guard paces and records calls; it does not grant a licence or make a source safe to use.
