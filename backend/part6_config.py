@@ -140,6 +140,35 @@ PROVIDERS: list[dict[str, object]] = [
         note="Keyless EONET v3 open-events query. Context only; poll at 30 minutes.",
     ),
     _policy(
+        "portwatch", "IMF PortWatch daily chokepoints", requests_per_window=10,
+        aliases=("imf_portwatch",),
+        note=("Keyless ArcGIS daily chokepoint transits: max-date and daily queries per "
+              "cycle with a 6-hour cache and static reference coordinates. Context only; "
+              "poll at 30 minutes."),
+    ),
+    _policy(
+        "reliefweb", "ReliefWeb API v2", requests_per_window=6,
+        aliases=("reliefweb_api",),
+        note=("Keyless with an approved RELIEFWEB_APPNAME; one reports request per cycle "
+              "when configured. Context only; skipped with a gap when unset."),
+    ),
+    _policy(
+        "noaa_ndbc", "NOAA NDBC latest observations", requests_per_window=6,
+        aliases=("ndbc",),
+        note="Keyless NDBC latest-observations snapshot; one request per cycle. Context only.",
+    ),
+    _policy(
+        "noaa_coops", "NOAA CO-OPS Tides and Currents", requests_per_window=20,
+        aliases=("coops",),
+        note=("Keyless CO-OPS water-level readings for three fixed tide gauges per cycle; "
+              "context only."),
+    ),
+    _policy(
+        "faa_nas", "FAA NAS airport status", requests_per_window=6,
+        aliases=("faa_nas_status",),
+        note="Keyless FAA airport-status XML; one request per cycle. Context only.",
+    ),
+    _policy(
         "abusech_urlhaus", "abuse.ch URLhaus v2", requests_per_window=10,
         aliases=("urlhaus", "abusech"),
         note="Active REST rule: URLhaus v2 is set to 30 minutes. Prefer the bulk dump when available.",

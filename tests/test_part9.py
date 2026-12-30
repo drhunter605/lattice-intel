@@ -229,7 +229,7 @@ def test_part9_rules_are_free_guarded_and_registered():
         assert statuses[stub] == "stub"
     assert statuses["demo_synthetic"] == "demo"
     assert all(status in {"wired", "reused"} for status in statuses.values() if status not in {"stub", "demo"})
-    assert len(PROVIDER_CONFIGS) == 35
+    assert len(PROVIDER_CONFIGS) == 40
     for provider in ("faa_tfr", "nga_msi", "nws_api", "open_meteo_air", "airnow", "open_meteo_lightning", "celestrak_gp"):
         policy = PROVIDER_CONFIGS[provider]
         assert policy["interval_seconds"] >= 1800

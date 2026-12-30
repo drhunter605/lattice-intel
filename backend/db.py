@@ -707,6 +707,7 @@ def list_events(
     now: datetime | None = None,
     limit: int = 500,
     scope: str | None = None,
+    sources: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     now = now or utcnow()
     since = to_iso(now - timedelta(hours=since_hours))
@@ -715,6 +716,10 @@ def list_events(
     if scope is not None:
         sql += " AND scope = ?"
         params.append(scope)
+    if sources:
+        placeholders = ",".join("?" for _ in sources)
+        sql += f" AND source IN ({placeholders})"
+        params.extend(sources)
     sql += " ORDER BY observed_at DESC LIMIT ?"
     params.append(limit)
     with closing(_connect()) as conn:
@@ -775,6 +780,16 @@ def delete_dataset(dataset: str) -> None:
 def delete_alert_rows(dataset: str) -> None:
     with closing(_connect()) as conn:
         conn.execute("DELETE FROM alerts WHERE dataset = ?", (dataset,))
+        conn.commit()
+
+
+def delete_source_events(dataset: str, source: str) -> None:
+    """Clear prior snapshot rows for one latest-value source."""
+    with closing(_connect()) as conn:
+        conn.execute(
+            "DELETE FROM events WHERE dataset = ? AND source = ?",
+            (dataset, source),
+        )
         conn.commit()
 
 

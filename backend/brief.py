@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from .config import SOURCE_CATALOG
+from .config import LIVE_CONTEXT_SOURCES, SOURCE_CATALOG
 from .normalize import from_iso, humanize_age, utcnow
 
 WIRED_RUN_IDS = {item["id"] for item in SOURCE_CATALOG if item.get("status") == "wired"}
@@ -43,6 +43,13 @@ def build_brief(overview: dict[str, Any]) -> dict[str, Any]:
         if run["source"] in WIRED_RUN_IDS or run["source"] not in PART3_VERTICAL_SOURCES
     ]
     gaps = overview["data_gaps"]
+    all_context = (
+        [event for event in events if event.get("source") in LIVE_CONTEXT_SOURCES]
+        if mode == "live"
+        else []
+    )
+    context_events = _select_context_events(all_context)
+    context_total = len(all_context)
     dateslug = now.strftime("%Y-%m-%d")
     date_label = now.strftime("%d %b %Y").upper()
     classification = (
@@ -134,20 +141,47 @@ def build_brief(overview: dict[str, Any]) -> dict[str, Any]:
             ],
             "signals": signals,
         },
-        {
-            "id": "health",
-            "label": "05 / Source health & data gaps",
-            "title": "What the collection layer returned",
-            "runs": runs,
-            "gaps": gaps,
-        },
-        {
-            "id": "next",
-            "label": "06 / Next collection",
-            "title": "Checks before any escalation",
-            "bullets": _next_checks(overview),
-        },
     ]
+    next_number = 5
+    if context_events:
+        sections.append(
+            {
+                "id": "context",
+                "label": f"0{next_number} / Context feeds",
+                "title": f"{context_total} context feed item(s)",
+                "paragraphs": [
+                    (
+                        f"Showing the latest {len(context_events)} of {context_total} context item(s), "
+                        "with at least one item from each represented feed. "
+                        if context_total > len(context_events)
+                        else ""
+                    )
+                    + "PortWatch, ReliefWeb, NOAA NDBC/CO-OPS, and FAA NAS items are context only. "
+                    "They support interpretation and do not add to alert scores. ReliefWeb reports "
+                    "are country-level AOI context; airport coordinates are static reference points."
+                ],
+                "total": context_total,
+                "events": context_events,
+            }
+        )
+        next_number += 1
+    sections.extend(
+        [
+            {
+                "id": "health",
+                "label": f"0{next_number} / Source health & data gaps",
+                "title": "What the collection layer returned",
+                "runs": runs,
+                "gaps": gaps,
+            },
+            {
+                "id": "next",
+                "label": f"0{next_number + 1} / Next collection",
+                "title": "Checks before any escalation",
+                "bullets": _next_checks(overview),
+            },
+        ]
+    )
     method_note = (
         "Events use one schema (source, observed_at, freshness_seconds, confidence_tier, url). "
         "Score = category weights + convergence + proximity + recency, capped at 100; seismic "
@@ -177,6 +211,30 @@ def build_brief(overview: dict[str, Any]) -> dict[str, Any]:
         "filename": f"lattice-brief-{dateslug}-{mode}.md",
         "word_count": len(markdown.split()),
     }
+
+
+def _select_context_events(events: list[dict[str, Any]], limit: int = 8) -> list[dict[str, Any]]:
+    """Show the latest items, with one newest item per feed first."""
+    ordered = sorted(events, key=lambda item: item["observed_at"], reverse=True)
+    selected: list[dict[str, Any]] = []
+    selected_ids: set[str] = set()
+    seen_sources: set[str] = set()
+    for event in ordered:
+        source = str(event.get("source") or "")
+        if source in seen_sources or len(selected) >= limit:
+            continue
+        selected.append(event)
+        selected_ids.add(event["id"])
+        seen_sources.add(source)
+    for event in ordered:
+        if len(selected) >= limit:
+            break
+        if event["id"] in selected_ids:
+            continue
+        selected.append(event)
+        selected_ids.add(event["id"])
+    selected.sort(key=lambda item: item["observed_at"], reverse=True)
+    return selected
 
 
 def _next_checks(overview: dict[str, Any]) -> list[str]:
@@ -295,6 +353,20 @@ def _render_markdown(
                 )
             if section.get("signals"):
                 add("")
+        elif section["id"] == "context":
+            add("| Source | Observed (UTC) | Where | Context | Link |")
+            add("|---|---|---|---|---|")
+            for event in section.get("events", []):
+                add(
+                    "| {source} | {observed} | {where} | {title} | {url} |".format(
+                        source=_md_cell(event["source_name"]),
+                        observed=_md_cell(_short_time(event["observed_at"])),
+                        where=_md_cell(event["location_name"]),
+                        title=_md_cell(event["title"]),
+                        url=_md_cell(event["url"]),
+                    )
+                )
+            add("")
         elif section["id"] == "health":
             add("| Source | Status | Stored | Latest message |")
             add("|---|---|---|---|")

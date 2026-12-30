@@ -3332,7 +3332,7 @@
         <article class="method-card full">
           <span class="eyebrow">Source register</span>
           <h2>Wired now, and mapped for later</h2>
-          <p>Four event feeds drive ${esc(pir.id)}: FIRMS, USGS, GDELT, and IODA. Part 7 adds EMSC as a second seismic event summary feed and logs SWPC Kp/Dst plus Open-Meteo surface pressure to proxy_observations. NOAA SWPC Kp is also a space-weather filter, not an event cue. Part 8 adds NEXRAD Level II from the AWS Open Data archive bucket (unsigned S3 requests) and NWS Context API alerts by point; both are polled at the 30-minute guarded cadence. NEXRAD covers CONUS stations only; the Strait of Hormuz has no NEXRAD coverage. The other rows are integration targets from the build spec; they are shown so missing coverage is explicit, not hidden.</p>
+          <p>Core live feeds drive ${esc(pir.id)}: FIRMS, USGS, GDELT, and IODA. Part 7 adds EMSC as a second seismic summary feed and logs SWPC Kp/Dst plus Open-Meteo surface pressure to proxy_observations. Part 8 adds NEXRAD Level II from the AWS Open Data archive bucket and NWS Context API alerts by point. The live context layer adds GDACS, NASA EONET, IMF PortWatch, ReliefWeb (approved appname required), NOAA NDBC/CO-OPS, FAA NAS, and the OFAC SDN watchlist. These context feeds label the map, automatic regions, and brief; they do not add to alert scores. Every feed runs at the 30-minute guarded cadence unless a bulk policy applies. NEXRAD covers CONUS stations only; the Strait of Hormuz has no NEXRAD coverage. The other rows are integration targets from the build spec; they are shown so missing coverage is explicit, not hidden.</p>
           <div class="source-table-wrap">
             <table class="source-table">
               <thead><tr><th>Source</th><th>Access &amp; cadence</th><th>Status</th><th>Role &amp; handling rule</th></tr></thead>
@@ -3417,6 +3417,12 @@
       extra = `<ul class="brief-signal-list">${section.signals.map((signal) =>
         `<li><strong>${esc(signal.title)}</strong><span>${esc(signal.location_name)} · ${esc(signal.score)}/100 · ${esc((signal.source_names || []).join(', '))}<button class="brief-map-btn" type="button" data-brief-alert-id="${esc(signal.id)}">Map</button></span></li>`
       ).join('')}</ul>`;
+    } else if (section.id === 'context' && section.events && section.events.length) {
+      const rows = section.events.map((event) => {
+        const observed = String(event.observed_at || '').replace('T', ' ').slice(0, 16);
+        return `<tr><td>${esc(event.source_name || event.source)}</td><td>${esc(observed)} UTC</td><td>${esc(event.location_name || '')}</td><td><a href="${esc(event.url || '#')}" target="_blank" rel="noopener">${esc(event.title || '')}</a></td></tr>`;
+      }).join('');
+      extra = `<table class="brief-runs"><thead><tr><th>Source</th><th>Observed</th><th>Where</th><th>Context</th></tr></thead><tbody>${rows}</tbody></table>`;
     } else if (section.id === 'health') {
       const runs = data.runs || [];
       const rows = runs.length

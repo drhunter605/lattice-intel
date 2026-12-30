@@ -101,6 +101,16 @@ def _event_from_row(row: sqlite3.Row, now: datetime) -> dict[str, Any] | None:
     }
 
 
+def _context_lookback_hours(item: dict[str, Any]) -> float:
+    """Return the per-item context lookback, capped for slow daily feeds."""
+    raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+    try:
+        requested = float(raw.get("context_lookback_hours") or 0)
+    except (TypeError, ValueError):
+        requested = 0.0
+    return min(336.0, max(float(CONTEXT_LOOKBACK_HOURS), requested))
+
+
 def _context_event_from_row(row: sqlite3.Row, now: datetime) -> dict[str, Any] | None:
     """Return non-core global point context (natural hazards, news, etc.)."""
     keys = row.keys()
@@ -116,10 +126,11 @@ def _context_event_from_row(row: sqlite3.Row, now: datetime) -> dict[str, Any] |
         observed_at = from_iso(row["observed_at"])
     except (TypeError, ValueError):
         return None
-    age = (now - observed_at).total_seconds()
-    if age > CONTEXT_LOOKBACK_HOURS * 3600 or age < -300:
-        return None
     raw = _parse_raw(row["raw_json"])
+    lookback_hours = _context_lookback_hours({"raw": raw})
+    age = (now - observed_at).total_seconds()
+    if age > lookback_hours * 3600 or age < -300:
+        return None
     natural_hazard = bool(raw.get("natural_hazard"))
     hazard_type = str(raw.get("hazard_type") or "").strip()
     return {
@@ -135,6 +146,7 @@ def _context_event_from_row(row: sqlite3.Row, now: datetime) -> dict[str, Any] |
         "natural_hazard": natural_hazard,
         "hazard_type": hazard_type,
         "raw": raw,
+        "context_lookback_hours": lookback_hours,
     }
 
 
@@ -293,7 +305,8 @@ def _shape_cluster(
     for candidate in context_events or []:
         if candidate["id"] in core_ids:
             continue
-        if abs((candidate["observed_at"] - core_latest).total_seconds()) > CONTEXT_LOOKBACK_HOURS * 3600:
+        lookback_hours = _context_lookback_hours(candidate)
+        if abs((candidate["observed_at"] - core_latest).total_seconds()) > lookback_hours * 3600:
             continue
         if any(
             haversine_km(item["lat"], item["lon"], candidate["lat"], candidate["lon"])
@@ -404,9 +417,14 @@ def _shape_cluster(
             f"Single-domain cluster crosses the automatic region rule; tension score {score}."
         )
     if attached:
+        windows = sorted(
+            f"{item['source_name']} {_context_lookback_hours(item):.0f} h"
+            for item in attached
+        )
         rationale.append(
             f"Local context: {len(attached)} nearby point event(s) within {CONTEXT_RADIUS_KM:.0f} km "
-            f"and {CONTEXT_LOOKBACK_HOURS:.0f} h from {', '.join(sorted({item['source_name'] for item in attached}))}. "
+            f"from {', '.join(sorted({item['source_name'] for item in attached}))} "
+            f"(context windows: {'; '.join(windows)}). "
             "Context supports interpretation only and does not add to the tension score."
         )
     if hazard_labels:

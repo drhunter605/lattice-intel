@@ -8,6 +8,7 @@ from .baro import fetch_baro_pressure
 from .celestrak import fetch_celestrak_passes
 from .emsc import fetch_emsc
 from .faa_tfr import fetch_faa_tfr
+from .faa_nas import fetch_faa_nas
 from .firms import fetch_firms
 from .gdacs import fetch_gdacs_rss
 from .gdelt import fetch_gdelt
@@ -19,8 +20,11 @@ from .nga_msi import fetch_nga_msi
 from .nws import fetch_nws_alerts
 from .nws_marine import fetch_nws_marine
 from .ofac import fetch_ofac_sdn
+from .noaa import fetch_noaa_coops, fetch_noaa_ndbc
 from .open_meteo_air import fetch_open_meteo_air
 from .opensky import fetch_opensky_flights
+from .portwatch import fetch_portwatch
+from .reliefweb import fetch_reliefweb
 from .swpc import fetch_swpc_kp
 from .swpc_dst import fetch_swpc_dst
 from .usgs import fetch_usgs
@@ -32,4 +36,6 @@ __all__ = [
     "fetch_adsbfi_flights", "fetch_adsb_lol_flights", "fetch_airnow", "fetch_faa_tfr",
     "fetch_nga_msi", "fetch_open_meteo_air", "fetch_open_meteo_lightning",
     "fetch_celestrak_passes", "fetch_gdacs_rss", "fetch_nasa_eonet", "fetch_ofac_sdn",
+    "fetch_portwatch", "fetch_reliefweb", "fetch_noaa_ndbc", "fetch_noaa_coops",
+    "fetch_faa_nas",
 ]

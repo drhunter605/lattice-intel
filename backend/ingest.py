@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from .config import (
     CATEGORY_META,
+    LIVE_CONTEXT_SOURCES,
     PIR,
     SCORE_WEIGHTS,
     SOURCE_CATALOG,
@@ -20,6 +21,7 @@ from .connectors import (
     fetch_baro_pressure,
     fetch_celestrak_passes,
     fetch_emsc,
+    fetch_faa_nas,
     fetch_faa_tfr,
     fetch_firms,
     fetch_gdacs_rss,
@@ -28,12 +30,16 @@ from .connectors import (
     fetch_nasa_eonet,
     fetch_nexrad_level2,
     fetch_nga_msi,
+    fetch_noaa_coops,
+    fetch_noaa_ndbc,
     fetch_nws_alerts,
     fetch_nws_marine,
     fetch_ofac_sdn,
     fetch_open_meteo_air,
     fetch_open_meteo_lightning,
     fetch_opensky_flights,
+    fetch_portwatch,
+    fetch_reliefweb,
     fetch_swpc_dst,
     fetch_swpc_kp,
     fetch_usgs,
@@ -44,6 +50,7 @@ from .db import (
     add_ingest_run,
     count_watchlist,
     delete_alert_rows,
+    delete_source_events,
     get_event_rows,
     get_events_by_ids,
     init_db,
@@ -99,7 +106,14 @@ CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] 
     ("open_meteo_lightning", fetch_open_meteo_lightning),
     ("celestrak", fetch_celestrak_passes),
     ("ofac_sdn", fetch_ofac_sdn),
+    ("portwatch", fetch_portwatch),
+    ("reliefweb", fetch_reliefweb),
+    ("noaa_ndbc", fetch_noaa_ndbc),
+    ("noaa_coops", fetch_noaa_coops),
+    ("faa_nas", fetch_faa_nas),
 ]
+
+LIVE_CONTEXT_LOOKBACK_HOURS = 168
 
 def _rebuild_alerts(
     dataset: str,
@@ -164,8 +178,14 @@ def run_live_ingest() -> dict[str, Any]:
                         list(result.data.get("entries") or []),
                         now,
                     )
-            elif result.status == "ok" and result.events:
-                stored = upsert_events("live", result.events, now)
+            else:
+                snapshot = bool(
+                    isinstance(result.data, dict) and result.data.get("snapshot")
+                )
+                if snapshot and result.status in {"ok", "empty"}:
+                    delete_source_events("live", source)
+                if result.status == "ok" and result.events:
+                    stored = upsert_events("live", result.events, now)
             if result.status == "ok":
                 try:
                     logged = log_connector_proxy_observations("live", source, result, now)
@@ -387,8 +407,22 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
             }
         )
         dynamic_events = get_events_by_ids(mode, dynamic_event_ids, now=now)
+        context_events = list_events(
+            mode,
+            since_hours=LIVE_CONTEXT_LOOKBACK_HOURS,
+            now=now,
+            limit=200,
+            scope="global",
+            sources=list(LIVE_CONTEXT_SOURCES),
+        )
+        known_ids = {event["id"] for event in local_events + dynamic_events}
+        context_events = [
+            event
+            for event in context_events
+            if event["id"] not in known_ids and _inside_context_window(event)
+        ]
         events = sorted(
-            local_events + dynamic_events,
+            local_events + dynamic_events + context_events,
             key=lambda item: item["observed_at"],
             reverse=True,
         )[:500]
@@ -468,7 +502,9 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
         "metrics": {
             "multi_source_alerts": len(multi),
             "unconfirmed_signals": len(signals),
-            "raw_events_24h": len(events),
+            "raw_events_24h": sum(
+                1 for event in events if int(event.get("freshness_seconds") or 0) <= 24 * 3600
+            ),
             "sources_in_view": sources_in_view,
             "latest_observation": latest_observation,
             "data_gaps": len(gaps),
@@ -495,10 +531,22 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
             "Seismic signals are weak corroboration in this tectonic AOI.",
             "Multiple items from one feed count once for tiering.",
             "AOI-scoped feeds corroborate in time only; they have no point geometry.",
-            "Automatic regions come from global FIRMS and USGS/EMSC clusters only; nearby natural-hazard and news items are context labels and do not add to the score.",
+            "Automatic regions come from global FIRMS and USGS/EMSC clusters only; nearby natural-hazard, humanitarian, maritime, and airport context labels do not add to the score.",
+            "PortWatch counts, ReliefWeb reports, NOAA NDBC/CO-OPS readings, and FAA NAS status are context only; ReliefWeb reports are country-level with no point geometry, and airport and chokepoint coordinates are static reference, not exact report or telemetry locations.",
             "Part 7/8/9 promoted cues are merged into this stream; their detailed pages keep the domain-specific evidence.",
         ],
     }
+
+
+def _inside_context_window(event: dict[str, Any]) -> bool:
+    """Honor each context feed's own lookback window in the live view."""
+    raw = event.get("raw") if isinstance(event.get("raw"), dict) else {}
+    try:
+        hours = float(raw.get("context_lookback_hours") or LIVE_CONTEXT_LOOKBACK_HOURS)
+    except (TypeError, ValueError):
+        hours = float(LIVE_CONTEXT_LOOKBACK_HOURS)
+    hours = min(336.0, max(1.0, hours))
+    return int(event.get("freshness_seconds") or 0) <= hours * 3600
 
 
 def _iso_ts(value: str) -> float:

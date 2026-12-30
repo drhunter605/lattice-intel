@@ -398,6 +398,90 @@ SOURCE_CATALOG = [
         ),
     },
     {
+        "id": "portwatch",
+        "name": "IMF PortWatch",
+        "feed": "Daily chokepoints ArcGIS count + embedded static coordinates",
+        "category": "maritime",
+        "role": "Maritime context for automatic regions",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min; 6 h guard cache for daily counts",
+        "license": "IMF PortWatch public data (cite IMF)",
+        "url": "https://portwatch.imf.org/",
+        "note": (
+            "Stores the latest daily chokepoint transit counts (date-only UTC) as global "
+            "maritime context points with a 7-day context window. Chokepoint coordinates "
+            "are a static reference from the public PortWatch table. Context only; a transit "
+            "count is never an incident or strike attribution."
+        ),
+    },
+    {
+        "id": "reliefweb",
+        "name": "ReliefWeb",
+        "feed": "Humanitarian reports API v2",
+        "category": "news",
+        "role": "Humanitarian news context (country-level)",
+        "status": "wired",
+        "auth": "RELIEFWEB_APPNAME (free, pre-approved appname required)",
+        "cadence": "Poll 30 min when configured; skipped with a gap when unset",
+        "license": "ReliefWeb terms (UN OCHA); cite ReliefWeb",
+        "url": "https://reliefweb.int/updates",
+        "note": (
+            "API v2 requires an approved appname. Reports have country tags, not site "
+            "coordinates, so they stay country-level AOI context with no point geometry. "
+            "Context only."
+        ),
+    },
+    {
+        "id": "noaa_ndbc",
+        "name": "NOAA NDBC",
+        "feed": "Latest marine observations (selected stations)",
+        "category": "maritime",
+        "role": "Marine context for automatic regions",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min",
+        "license": "NOAA public data",
+        "url": "https://www.ndbc.noaa.gov/",
+        "note": (
+            "Fixed station subset near monitored coastlines and automatic-region seas. "
+            "Buoy readings are context only, not hazards or strike attribution."
+        ),
+    },
+    {
+        "id": "noaa_coops",
+        "name": "NOAA CO-OPS Tides and Currents",
+        "feed": "Latest water level (three fixed tide gauges)",
+        "category": "maritime",
+        "role": "Marine context for automatic regions",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min",
+        "license": "NOAA public data",
+        "url": "https://tidesandcurrents.noaa.gov/",
+        "note": (
+            "Water level in meters at MLLW for three fixed tide gauges. Context only; "
+            "a tide reading is not flooding or strike attribution."
+        ),
+    },
+    {
+        "id": "faa_nas",
+        "name": "FAA NAS Airport Status",
+        "feed": "Airport status information XML",
+        "category": "air",
+        "role": "Air context for automatic regions",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min",
+        "license": "US government public data",
+        "url": "https://nasstatus.faa.gov/",
+        "note": (
+            "Active ground delays, airport closure/restriction notices, and arrival/departure "
+            "delays at mapped airports; expired notices are dropped. Airport coordinates are a "
+            "static reference; context only."
+        ),
+    },
+    {
         "id": "faa_tfr",
         "name": "FAA Temporary Flight Restrictions",
         "feed": "TFR GeoServer WFS (active TFR polygons)",
@@ -552,6 +636,11 @@ SOURCE_CATALOG = [
 ]
 
 SOURCE_BY_ID = {item["id"]: item for item in SOURCE_CATALOG}
+
+# Context-only feeds shown in live view and brief; they never add to alert scores.
+LIVE_CONTEXT_SOURCES = (
+    "portwatch", "reliefweb", "noaa_ndbc", "noaa_coops", "faa_nas",
+)
 
 # Part 2 multi-INT register. Wired here means it runs in the live loop; every
 # other row is an integration target and is never presented as live coverage.
