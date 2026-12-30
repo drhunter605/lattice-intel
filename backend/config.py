@@ -7,6 +7,14 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from .regions import (
+    DEFAULT_CATEGORY_WEIGHTS,
+    DEFAULT_TECTONIC_SEISMIC_WEIGHT,
+    PRIMARY_REGION_ID,
+    get_region,
+    region_as_legacy_pir,
+)
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT_DIR / ".env")
 
@@ -25,65 +33,13 @@ DB_PATH = _db_path()
 DEMO_REFRESH_SECONDS = 6 * 3600
 
 # ---------------------------------------------------------------------------
-# PIR-01. Change this block (and the connectors' AOI usage) to retarget the app.
+# Region packs. PIR-01 stays the default Hormuz compatibility alias.
 # ---------------------------------------------------------------------------
-PIR = {
-    "id": "PIR-01",
-    "name": "Hormuz maritime disruption",
-    "question": (
-        "Is a disruptive maritime security event developing in the Strait of "
-        "Hormuz corridor within the last 24 hours?"
-    ),
-    "intent": (
-        "Fuse public thermal, seismic, outage, and wire-velocity signals into "
-        "one corroborated cue for analyst review. This is a collection-cue "
-        "prototype, not an attribution or targeting system."
-    ),
-    "aoi_name": "Strait of Hormuz corridor",
-    "bbox": {"west": 54.0, "south": 24.0, "east": 59.0, "north": 28.0},
-    # Static reference geometry. This is not telemetry.
-    "polygon": [
-        [25.15, 54.25],
-        [26.90, 54.20],
-        [27.85, 55.30],
-        [27.65, 56.80],
-        [26.95, 58.10],
-        [26.10, 58.95],
-        [24.90, 58.40],
-        [24.00, 56.90],
-        [24.25, 55.50],
-        [25.15, 54.25],
-    ],
-    "lookback_hours": 24,
-    "window_hours": 6,
-    "radius_km": 50,
-    "tectonic_zone": True,
-    "seismic_caveat": (
-        "the AOI sits in the Zagros–Makran fold belt, where shallow earthquakes "
-        "are common and count only as weak corroboration."
-    ),
-    # Static gazetteer used only to describe a cluster's position.
-    "places": [
-        {"name": "Bandar Abbas", "lat": 27.183, "lon": 56.267},
-        {"name": "Qeshm", "lat": 26.850, "lon": 55.950},
-        {"name": "Khasab", "lat": 26.180, "lon": 56.250},
-        {"name": "Fujairah", "lat": 25.120, "lon": 56.340},
-        {"name": "Ras Al Khaimah", "lat": 25.790, "lon": 55.940},
-        {"name": "Jask", "lat": 25.640, "lon": 57.770},
-    ],
-}
+PIR = region_as_legacy_pir(get_region(PRIMARY_REGION_ID))
 
 # Weighted ingredients for the transparent 0-100 corroboration score.
-SCORE_WEIGHTS = {
-    "thermal": 24,
-    "seismic": 22,
-    "outage": 20,
-    "news": 16,
-    "maritime": 18,
-    "air": 14,
-    "other": 10,
-}
-TECTONIC_SEISMIC_WEIGHT = 8
+SCORE_WEIGHTS = dict(DEFAULT_CATEGORY_WEIGHTS)
+TECTONIC_SEISMIC_WEIGHT = DEFAULT_TECTONIC_SEISMIC_WEIGHT
 CONVERGENCE_BONUS = 14
 TIGHT_25KM_BONUS = 6
 TIGHT_50KM_BONUS = 3

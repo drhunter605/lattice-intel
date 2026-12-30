@@ -22,6 +22,7 @@ from .part6 import get_part6
 from .part7 import get_part7
 from .part8 import get_part8
 from .part9 import get_part9
+from .regions import PRIMARY_REGION_ID, REGIONS
 from .seed import seed_demo_if_needed
 from .snapshots import capture_snapshot, snapshot_content
 from .tradecraft import get_tradecraft
@@ -67,6 +68,32 @@ def overview(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
         return get_overview(mode)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/regions")
+def regions() -> dict:
+    """Return the region fields the map UI needs, without feed or policy internals."""
+    fields = (
+        "id",
+        "pir_id",
+        "name",
+        "kind",
+        "aoi_name",
+        "polygon",
+        "bbox",
+        "center",
+        "places",
+        "question",
+        "intent",
+        "local_gaps",
+    )
+    return {
+        "primary_region_id": PRIMARY_REGION_ID,
+        "regions": [
+            {field: region[field] for field in fields if field in region}
+            for region in REGIONS
+        ],
+    }
 
 
 @app.get("/api/events")

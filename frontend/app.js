@@ -10,6 +10,10 @@
     view: 'cop',
     data: null,
     selectedId: null,
+    selectedAreaId: null,
+    detailMode: 'alert',
+    regions: [],
+    primaryRegionId: null,
     loading: true,
     collectRunning: false,
     brief: null,
@@ -58,7 +62,6 @@
 
   let map = null;
   let mapGroups = null;
-  let staticReferenceReady = false;
   let initialFitDone = false;
 
   const ICON_PIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.6a4.3 4.3 0 0 0-4.3 4.3c0 3.2 4.3 8.4 4.3 8.4s4.3-5.2 4.3-8.4A4.3 4.3 0 0 0 8 1.6Zm0 6a1.7 1.7 0 1 1 0-3.4 1.7 1.7 0 0 1 0 3.4Z"/></svg>';
@@ -125,6 +128,14 @@
     if (lat == null || lon == null) return '';
     return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? 'E' : 'W'}`;
   }
+  function distanceKm(lat1, lon1, lat2, lon2) {
+    const toRad = (value) => (value * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) ** 2
+      + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
   function catColor(category) {
     return state.data?.category_meta?.[category]?.color || '#a7b4b0';
   }
@@ -157,6 +168,112 @@
   }
   function getSelected() {
     return allAlerts().find((alert) => alert.id === state.selectedId) || null;
+  }
+  function clearSelection() {
+    state.selectedId = null;
+    state.selectedAreaId = null;
+    state.detailMode = 'alert';
+  }
+  function regionAreas() {
+    return (state.regions || []).filter((region) =>
+      region && region.enabled !== false && region.kind !== 'global_watch'
+      && Array.isArray(region.polygon) && region.polygon.length >= 3
+    );
+  }
+  function fallbackArea() {
+    const pir = state.data && state.data.pir;
+    if (!pir || !Array.isArray(pir.polygon) || !pir.polygon.length) return null;
+    return {
+      id: state.primaryRegionId || 'hormuz',
+      pir_id: pir.id,
+      name: pir.name,
+      aoi_name: pir.aoi_name || pir.name,
+      kind: 'hot_zone',
+      polygon: pir.polygon,
+      bbox: pir.bbox,
+      center: pir.center,
+      places: pir.places || [],
+      question: pir.question,
+      intent: pir.intent,
+      local_gaps: pir.local_gaps || [],
+    };
+  }
+  function getArea(areaId) {
+    const match = regionAreas().find((region) => region.id === areaId);
+    if (match) return match;
+    const fallback = fallbackArea();
+    return fallback && fallback.id === areaId ? fallback : null;
+  }
+  function primaryArea() {
+    return getArea(state.primaryRegionId)
+      || regionAreas().find((region) => region.kind === 'hot_zone')
+      || regionAreas()[0]
+      || fallbackArea();
+  }
+  function pointInPolygon(lat, lon, polygon) {
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const yi = Number(polygon[i][0]), xi = Number(polygon[i][1]);
+      const yj = Number(polygon[j][0]), xj = Number(polygon[j][1]);
+      const crosses = ((yi > lat) !== (yj > lat))
+        && (lon < ((xj - xi) * (lat - yi)) / ((yj - yi) || 1e-12) + xi);
+      if (crosses) inside = !inside;
+    }
+    return inside;
+  }
+  function pointInAreaBox(lat, lon, area) {
+    const b = area && area.bbox;
+    if (!b) return false;
+    return lat >= Number(b.south) && lat <= Number(b.north)
+      && lon >= Number(b.west) && lon <= Number(b.east);
+  }
+  function areaForPoint(lat, lon) {
+    if (lat == null || lon == null) return null;
+    const y = Number(lat), x = Number(lon);
+    if (!Number.isFinite(y) || !Number.isFinite(x) || y < -90 || y > 90 || x < -180 || x > 180) return null;
+    const areas = regionAreas();
+    return areas.find((area) => pointInPolygon(y, x, area.polygon))
+      || areas.find((area) => pointInAreaBox(y, x, area))
+      || null;
+  }
+  function areaForAlert(alert) {
+    if (!alert) return null;
+    const explicit = getArea(alert.region_id || alert.area_id);
+    if (explicit) return explicit;
+    if (alert.lat == null || alert.lon == null) return primaryArea();
+    return areaForPoint(alert.lat, alert.lon);
+  }
+  function areaLabel(area) {
+    if (!area) return '';
+    return area.kind === 'calibration'
+      ? (area.name || area.aoi_name || '')
+      : (area.aoi_name || area.name || '');
+  }
+  function nearestPlace(lat, lon, area) {
+    if (lat == null || lon == null || !area) return null;
+    let best = null, bestKm = Infinity;
+    (area.places || []).forEach((place) => {
+      const km = distanceKm(Number(lat), Number(lon), Number(place.lat), Number(place.lon));
+      if (Number.isFinite(km) && km < bestKm) { bestKm = km; best = { name: place.name, km }; }
+    });
+    return best;
+  }
+  function currentArea() {
+    return getArea(state.selectedAreaId) || primaryArea();
+  }
+  function areaIncidents(area) {
+    if (!area) return [];
+    return allAlerts().filter((alert) => {
+      const found = areaForAlert(alert);
+      return found && found.id === area.id;
+    });
+  }
+  function areaRawCount(area) {
+    if (!area || !state.data) return 0;
+    return state.data.events.filter((event) =>
+      event.location_precision === 'point' && event.lat != null && event.lon != null
+      && areaForPoint(event.lat, event.lon)?.id === area.id
+    ).length;
   }
 
   // ---------- data access ----------
@@ -192,13 +309,11 @@
     map = L.map(mapEl, {
       center: [26.25, 56.5],
       zoom: 7,
-      minZoom: 5,
+      minZoom: 3,
       maxZoom: 12,
       zoomControl: false,
       attributionControl: false,
       zoomSnap: 0.25,
-      maxBounds: [[22.3, 51.0], [30.2, 62.0]],
-      maxBoundsViscosity: 0.7,
     });
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
       maxZoom: 18,
@@ -211,31 +326,56 @@
       aoi: L.layerGroup(),
       places: L.layerGroup(),
     };
-    map.on('click', () => {
+    map.on('click', (event) => {
       if (state.layerPanelOpen) setLayerPanel(false);
+      const target = event && event.originalEvent && event.originalEvent.target;
+      if (target && target.closest && target.closest('.area-shape, .leaflet-interactive')) return;
       if (window.innerWidth <= 1180) closeDetailRail();
     });
   }
 
   function renderStaticReference() {
-    if (!map || !state.data || staticReferenceReady) return;
-    const pir = state.data.pir;
-    staticReferenceReady = true;
-    L.polygon(pir.polygon, {
-      color: '#d4dfda',
-      weight: 1,
-      opacity: 0.5,
-      dashArray: '3 6',
-      fillColor: '#d6f36a',
-      fillOpacity: 0.024,
-      interactive: false,
-    }).addTo(mapGroups.aoi);
-    const labelLatLng = [27.56, 55.52];
-    L.marker(labelLatLng, {
-      icon: L.divIcon({ className: 'aoi-icon', html: '<div class="aoi-label">PIR-01 AOI · STATIC REFERENCE</div>', iconSize: [0, 0] }),
-      interactive: false,
-    }).addTo(mapGroups.aoi);
-    (pir.places || []).forEach((place) => {
+    if (!map || !mapGroups) return;
+    mapGroups.aoi.clearLayers();
+    mapGroups.places.clearLayers();
+    const primary = primaryArea();
+    const areas = regionAreas();
+    const drawAreas = areas.length ? areas : (primary ? [primary] : []);
+    drawAreas.forEach((area) => {
+      const selected = area.id === state.selectedAreaId;
+      const isPrimary = primary && area.id === primary.id;
+      const polygon = L.polygon(area.polygon, {
+        color: selected ? '#ff9c85' : '#d4dfda',
+        weight: selected ? 2 : 1,
+        opacity: selected ? 0.95 : (isPrimary ? 0.5 : 0.3),
+        dashArray: '3 6',
+        fillColor: selected ? '#ff6b4b' : '#d6f36a',
+        fillOpacity: selected ? 0.075 : 0.024,
+        interactive: true,
+        className: 'area-shape',
+      });
+      polygon.on('click', (event) => {
+        if (event && event.originalEvent) L.DomEvent.stopPropagation(event.originalEvent);
+        selectArea(area.id);
+      });
+      polygon.addTo(mapGroups.aoi);
+      const center = area.center && area.center.lat != null && area.center.lon != null
+        ? { lat: Number(area.center.lat), lon: Number(area.center.lon) }
+        : (() => { const c = polygon.getBounds().getCenter(); return { lat: c.lat, lon: c.lng }; })();
+      const label = isPrimary && area.pir_id
+        ? `${area.pir_id} AOI · OPEN AREA REPORT`
+        : `${areaLabel(area)} · OPEN AREA REPORT`;
+      L.marker([center.lat, center.lon], {
+        icon: L.divIcon({
+          className: 'aoi-icon',
+          html: `<div class="aoi-label ${selected ? 'is-selected' : ''}">${esc(label)}</div>`,
+          iconSize: [0, 0],
+        }),
+        interactive: false,
+      }).addTo(mapGroups.aoi);
+    });
+    const active = currentArea();
+    ((active && active.places) || []).forEach((place) => {
       L.marker([place.lat, place.lon], {
         icon: L.divIcon({ className: 'place-icon', html: `<div class="place-label">${esc(place.name)}</div>`, iconSize: [0, 0] }),
         interactive: false,
@@ -252,14 +392,66 @@
     else if (map.hasLayer(mapGroups.places)) map.removeLayer(mapGroups.places);
   }
 
-  function fitAoi() {
-    if (!map || !state.data) return;
-    const points = state.data.pir.polygon.map(([lat, lon]) => L.latLng(lat, lon));
-    const bounds = L.latLngBounds(points);
-    if (window.innerWidth <= 900) {
-      map.fitBounds(bounds, { padding: [18, 18], maxZoom: 8 });
+  function fitArea(areaId) {
+    if (!map) return;
+    const area = getArea(areaId) || primaryArea();
+    if (!area || !Array.isArray(area.polygon) || !area.polygon.length) return;
+    const bounds = L.latLngBounds(area.polygon.map(([lat, lon]) => L.latLng(Number(lat), Number(lon))));
+    if (!bounds.isValid()) return;
+    const width = window.innerWidth;
+    const rail = $('#right-rail');
+    const railOpen = Boolean(rail && rail.classList.contains('is-open'));
+    let options;
+    if (width <= 1180) {
+      const container = map.getContainer();
+      const mapHeight = container.clientHeight || 540;
+      const mapTop = width <= 900 ? 0 : Math.max(0, container.getBoundingClientRect().top);
+      const sheetHeight = railOpen ? rail.getBoundingClientRect().height : 0;
+      const visibleHeight = Math.max(180, window.innerHeight - sheetHeight - mapTop);
+      const bottomPad = Math.max(24, Math.round(mapHeight - visibleHeight) + 24);
+      options = {
+        paddingTopLeft: [area.kind === 'calibration' ? 70 : 32, 82],
+        paddingBottomRight: [area.kind === 'calibration' ? 78 : 34, bottomPad],
+        maxZoom: 8,
+      };
     } else {
-      map.fitBounds(bounds, { paddingTopLeft: [46, 92], paddingBottomRight: [46, 130], maxZoom: 8 });
+      options = { paddingTopLeft: [46, 92], paddingBottomRight: [46, 130], maxZoom: 8 };
+    }
+    map.fitBounds(bounds, options);
+  }
+
+  function showAreaOnMap(areaId) {
+    if (!map) return;
+    if (window.innerWidth <= 900) {
+      const shell = $('#map-shell');
+      if (shell) {
+        const top = shell.getBoundingClientRect().top + window.scrollY;
+        const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        window.scrollTo({ top: Math.max(0, Math.round(top)), behavior: reduce ? 'auto' : 'smooth' });
+      }
+    }
+    requestAnimationFrame(() => {
+      if (!map) return;
+      map.invalidateSize();
+      fitArea(areaId || (currentArea() && currentArea().id));
+    });
+  }
+
+  function fitAoi() {
+    const area = currentArea();
+    if (area) fitArea(area.id);
+  }
+
+  function updateMapHeading() {
+    const title = $('#map-title');
+    const eyebrow = $('#map-eyebrow');
+    const area = currentArea();
+    if (!title || !area) return;
+    title.textContent = areaLabel(area);
+    if (eyebrow) {
+      eyebrow.textContent = area.pir_id
+        ? `${area.pir_id} / GEOINT VIEW`
+        : `${area.kind === 'calibration' ? 'CALIBRATION' : 'AREA'} / GEOINT VIEW`;
     }
   }
 
@@ -269,6 +461,7 @@
     const selected = getSelected();
     const evidenceIds = new Set(selected ? selected.event_ids : []);
     const multiSelected = Boolean(selected && selected.tier === 'multi-source');
+    const activeArea = currentArea();
 
     mapGroups.raw.clearLayers();
     mapGroups.links.clearLayers();
@@ -279,7 +472,8 @@
       if (event.location_precision !== 'point' || event.lat == null || event.lon == null) return;
       if (state.layers[event.category] === false) return;
       const isEvidence = evidenceIds.has(event.id);
-      const dimmed = multiSelected && !isEvidence;
+      const outsideArea = Boolean(activeArea && areaForPoint(event.lat, event.lon)?.id !== activeArea.id);
+      const dimmed = outsideArea || (!activeArea && multiSelected && !isEvidence);
       const markerClass = ['evt-marker', isEvidence ? 'is-evidence' : '', dimmed ? 'is-dimmed' : ''].join(' ').trim();
       const marker = L.marker([event.lat, event.lon], {
         icon: L.divIcon({
@@ -305,7 +499,8 @@
       data.alerts.forEach((alert) => {
         if (alert.lat == null || alert.lon == null) return;
         const isSelected = selected && selected.id === alert.id;
-        const dimmed = multiSelected && !isSelected;
+        const outsideArea = Boolean(activeArea && areaForAlert(alert)?.id !== activeArea.id);
+        const dimmed = outsideArea || (!activeArea && multiSelected && !isSelected);
         const marker = L.marker([alert.lat, alert.lon], {
           icon: L.divIcon({
             className: 'alert-icon',
@@ -323,6 +518,7 @@
           { className: 'lattice-tooltip', direction: 'top', offset: [0, -34], opacity: 1 }
         );
         marker.addTo(mapGroups.alerts);
+        if (isSelected) marker.openTooltip();
       });
     }
 
@@ -344,25 +540,61 @@
 
   function selectAlertForEvent(eventId) {
     const alert = allAlerts().find((item) => (item.event_ids || []).includes(eventId));
-    if (alert) selectAlert(alert.id, true);
+    if (alert) { selectAlert(alert.id, true); return; }
+    const event = (state.data && state.data.events || []).find((item) => item.id === eventId);
+    if (event) {
+      const area = areaForPoint(event.lat, event.lon);
+      if (area) selectArea(area.id);
+    }
+  }
+
+  function selectArea(areaId) {
+    const area = getArea(areaId);
+    if (!area) return;
+    state.selectedAreaId = area.id;
+    state.selectedId = null;
+    state.detailMode = 'area';
+    $$('.alert-card').forEach((card) => {
+      card.classList.remove('is-selected');
+      card.setAttribute('aria-pressed', 'false');
+    });
+    renderDetail();
+    renderStaticReference();
+    renderMapLayers();
+    updateMapHeading();
+    openDetailRail();
+    showAreaOnMap(area.id);
   }
 
   function selectAlert(alertId, openRail) {
-    if (!allAlerts().some((item) => item.id === alertId)) return;
+    const alert = allAlerts().find((item) => item.id === alertId);
+    if (!alert) return;
     state.selectedId = alertId;
-    $$('.alert-card').forEach((card) => card.classList.toggle('is-selected', card.dataset.alertId === alertId));
+    state.detailMode = 'alert';
+    const area = areaForAlert(alert);
+    if (area) state.selectedAreaId = area.id;
+    $$('.alert-card').forEach((card) => {
+      const on = card.dataset.alertId === alertId;
+      card.classList.toggle('is-selected', on);
+      card.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
     renderDetail();
+    renderStaticReference();
     renderMapLayers();
+    updateMapHeading();
     if (openRail) openDetailRail();
+    if (area) showAreaOnMap(area.id);
   }
 
   function openDetailRail() {
     const rail = $('#right-rail');
     if (rail) rail.classList.add('is-open');
+    document.body.classList.add('detail-sheet-open');
   }
   function closeDetailRail() {
     const rail = $('#right-rail');
     if (rail) rail.classList.remove('is-open');
+    document.body.classList.remove('detail-sheet-open');
   }
 
   // ---------- layer panel ----------
@@ -390,7 +622,7 @@
       </div>
       <div class="layer-group">
         <div class="layer-group-title"><span style="width:7px;height:7px;border:1px dashed #b6c2bd;border-radius:2px"></span>Static reference<span class="layer-group-tag">HYGIENE</span></div>
-        ${layerRowHtml('aoi', 'PIR-01 AOI boundary', '', '#aebcb7', 'Reference geometry', true)}
+        ${layerRowHtml('aoi', 'Area boundaries', '', '#aebcb7', 'Click for area report', true)}
         ${layerRowHtml('places', 'Reference places', '', '#aebcb7', 'Gazetteer labels', true)}
         <p class="layer-note">Reference geometry never updates. It stays visually separate from telemetry.</p>
       </div>`;
@@ -459,8 +691,7 @@
         <div class="rule-item"><span class="rule-value">${esc(pir.radius_km)} km</span><span class="rule-label">radius</span></div>
         <div class="rule-item"><span class="rule-value">${esc(pir.window_hours)} h</span><span class="rule-label">window</span></div>
       </div>`;
-    const mapTitle = $('#map-title');
-    if (mapTitle) mapTitle.textContent = `${pir.aoi_name}`;
+    updateMapHeading();
   }
 
   function renderMetrics() {
@@ -668,6 +899,69 @@
     </svg>`;
   }
 
+  function areaIncidentListHtml(incidents) {
+    if (!incidents.length) {
+      return '<div class="area-empty"><strong>No incidents in this area</strong><p>Nothing matches this area in the current dataset. The map still fits the area boundary.</p></div>';
+    }
+    return `<div class="card-stack compact">${incidents.map((alert) => alertCardHtml(alert, true)).join('')}</div>`;
+  }
+
+  function areaSectionHtml(area) {
+    const incidents = areaIncidents(area);
+    return `
+      <section class="detail-section area-section">
+        <div class="area-section-head">
+          <h3>Incidents in this area <span class="section-count">${incidents.length}</span></h3>
+          <button class="area-report-link" type="button" data-action="open-area" data-area-id="${esc(area.id)}">Area report</button>
+        </div>
+        ${areaIncidentListHtml(incidents)}
+      </section>`;
+  }
+
+  function renderAreaReport(area) {
+    const host = $('#detail-content');
+    if (!host) return;
+    const incidents = areaIncidents(area);
+    const multi = incidents.filter((alert) => alert.tier === 'multi-source').length;
+    const unconfirmed = incidents.length - multi;
+    const rawCount = areaRawCount(area);
+    const gaps = (area.local_gaps && area.local_gaps.length ? area.local_gaps : ((state.data && state.data.data_gaps) || [])).slice(0, 3);
+    const kindLabel = area.kind === 'calibration' ? 'Calibration pack' : area.kind === 'hot_zone' ? 'Hot zone' : 'Area';
+    const placeNames = (area.places || []).map((place) => place.name).filter(Boolean);
+    host.innerHTML = `
+      <div class="detail-scroll">
+        <div class="detail-top">
+          <div class="detail-crumb"><span class="eyebrow">Area report</span><span class="detail-id">${esc(area.pir_id || area.id)}</span></div>
+          <button class="icon-btn detail-close" type="button" data-action="close-detail" aria-label="Close detail">×</button>
+        </div>
+        <div class="detail-hero">
+          <div class="detail-hero-main">
+            <span class="eyebrow area-kind">${esc(kindLabel)}</span>
+            <h2 class="detail-title">${esc(areaLabel(area))}</h2>
+          </div>
+          <div class="area-count" title="${incidents.length} incident${incidents.length === 1 ? '' : 's'} in this area"><span>${incidents.length}</span><small>incidents</small></div>
+        </div>
+        <p class="detail-summary">${esc(area.question || area.intent || '')}</p>
+        ${placeNames.length ? `<p class="area-places"><span class="eyebrow">Reference places</span>${esc(placeNames.join(' · '))}</p>` : ''}
+        <div class="area-facts">
+          <span><b>${multi}</b> multi-source</span>
+          <span><b>${unconfirmed}</b> unconfirmed</span>
+          <span><b>${rawCount}</b> raw points</span>
+        </div>
+        <button class="area-map-btn" type="button" data-action="fit-area" data-area-id="${esc(area.id)}">Fit area on map</button>
+        <p class="area-map-note">The map shows all incidents and raw points in this area.</p>
+        <section class="detail-section">
+          <h3>All incidents in this area <span class="section-count">${incidents.length}</span></h3>
+          ${areaIncidentListHtml(incidents)}
+        </section>
+        <section class="detail-section">
+          <h3>Area gaps</h3>
+          <ul class="detail-gaps">${gaps.map((gap) => `<li>${esc(gap)}</li>`).join('')}</ul>
+          <p class="caveat-line">Static area boundary is reference geometry, not telemetry. Click any incident to open its report and keep the map on this area.</p>
+        </section>
+      </div>`;
+  }
+
   function emptyDetailHtml() {
     const data = state.data;
     let body = 'Select an alert or raw signal to inspect its evidence chain and link graph.';
@@ -685,11 +979,19 @@
   function renderDetail() {
     const host = $('#detail-content');
     if (!host) return;
+    if (state.detailMode === 'area') {
+      const area = getArea(state.selectedAreaId);
+      if (area) { renderAreaReport(area); return; }
+    }
     const alert = getSelected();
     if (!alert) { host.innerHTML = emptyDetailHtml(); return; }
     const data = state.data;
+    const area = state.selectedId ? areaForAlert(alert) : currentArea();
     const isMulti = alert.tier === 'multi-source';
     const windowText = fmtWindow(alert.window_start, alert.window_end);
+    const place = nearestPlace(alert.lat, alert.lon, area);
+    const coordText = fmtCoord(alert.lat, alert.lon);
+    const placeText = place ? `${place.name}${place.km > 1 ? ` · ${Math.round(place.km)} km` : ''}` : '';
     const gaps = (data.data_gaps || []).slice(0, 3);
     const caveat = isMulti
       ? 'Collection cue only. Correlation does not establish intent, authorship, or that a strike occurred.'
@@ -712,6 +1014,12 @@
           <span>${ICON_PIN}${esc(alert.location_name)}</span>
           <span>${ICON_CLOCK}${esc(windowText)}</span>
         </div>
+        <div class="detail-where">
+          <span class="eyebrow">Location context</span>
+          <div class="where-row"><b>${esc(alert.location_name || 'Unnamed location')}</b>${coordText ? `<span>${esc(coordText)}</span>` : ''}</div>
+          ${placeText ? `<div class="where-row"><span>Nearest reference place</span><b>${esc(placeText)}</b></div>` : ''}
+          ${area ? `<div class="where-row"><span>Area</span><button class="area-inline-link" type="button" data-action="open-area" data-area-id="${esc(area.id)}">${esc(areaLabel(area))}</button></div>` : ''}
+        </div>
         <p class="detail-summary">${esc(alert.summary)}</p>
         <div class="detail-sources">${sourcePillsHtml(alert)}</div>
 
@@ -733,6 +1041,8 @@
             <div class="link-graph-caption">Alert node ties to ${(alert.events || []).length} normalized event${(alert.events || []).length === 1 ? '' : 's'}${moreCount ? ` (first 7 shown)` : ''}. Repeated items from one feed stay one source for tiering.</div>
           </div>
         </section>
+
+        ${area ? areaSectionHtml(area) : ''}
 
         <section class="detail-section">
           <h3>Collection gaps</h3>
@@ -2911,6 +3221,7 @@
           <thead><tr><th>Source</th><th>Signal</th><th>Observed (UTC)</th><th>Link</th></tr></thead>
           <tbody>${evidenceRows}</tbody>
         </table>
+        <div class="brief-alert-actions"><button class="brief-map-btn" type="button" data-brief-alert-id="${esc(alert.id)}">View on map</button></div>
       </div>`;
   }
 
@@ -2927,7 +3238,7 @@
       extra = section.alerts.map((alert) => briefAlertHtml(alert)).join('');
     } else if (section.id === 'signals' && section.signals && section.signals.length) {
       extra = `<ul class="brief-signal-list">${section.signals.map((signal) =>
-        `<li><strong>${esc(signal.title)}</strong><span>${esc(signal.location_name)} · ${esc(signal.score)}/100 · ${esc((signal.source_names || []).join(', '))}</span></li>`
+        `<li><strong>${esc(signal.title)}</strong><span>${esc(signal.location_name)} · ${esc(signal.score)}/100 · ${esc((signal.source_names || []).join(', '))}<button class="brief-map-btn" type="button" data-brief-alert-id="${esc(signal.id)}">Map</button></span></li>`
       ).join('')}</ul>`;
     } else if (section.id === 'health') {
       const runs = data.runs || [];
@@ -3059,8 +3370,17 @@
   function applyOverview(data, keepSelection = false) {
     state.data = data;
     const alerts = allAlerts();
-    if (!keepSelection || !alerts.some((alert) => alert.id === state.selectedId)) {
+    const areaMode = state.detailMode === 'area' && Boolean(getArea(state.selectedAreaId));
+    if (areaMode) {
+      state.selectedId = null;
+    } else if (!keepSelection || !alerts.some((alert) => alert.id === state.selectedId)) {
       state.selectedId = alerts.length ? alerts[0].id : null;
+      state.detailMode = 'alert';
+    }
+    if (!state.selectedAreaId || !getArea(state.selectedAreaId)) {
+      const selectedAlert = getSelected();
+      const area = selectedAlert ? areaForAlert(selectedAlert) : primaryArea();
+      state.selectedAreaId = area ? area.id : null;
     }
     renderAll();
     if (!initialFitDone && map) {
@@ -3068,7 +3388,7 @@
       requestAnimationFrame(() => {
         if (!map) return;
         map.invalidateSize();
-        fitAoi();
+        fitArea(state.selectedAreaId || (primaryArea() && primaryArea().id));
       });
     }
   }
@@ -3091,6 +3411,17 @@
     });
     rememberMode();
     updateCollectButton();
+  }
+
+  async function loadRegions() {
+    try {
+      const payload = await fetchJSON('/api/regions');
+      state.regions = Array.isArray(payload.regions) ? payload.regions : [];
+      state.primaryRegionId = payload.primary_region_id || null;
+    } catch (_) {
+      state.regions = [];
+      state.primaryRegionId = null;
+    }
   }
 
   async function loadOverview(keepSelection = false) {
@@ -3123,7 +3454,7 @@
     if (mode === state.mode || state.collectRunning) return;
     const previous = state.mode;
     state.mode = mode;
-    state.selectedId = null;
+    clearSelection();
     state.brief = null;
     state.briefMode = null;
     state.briefError = null;
@@ -3170,7 +3501,7 @@
       if (state.view === 'part9') await loadPart9(true);
     } catch (error) {
       state.mode = previous;
-      state.selectedId = null;
+      clearSelection();
       updateModeUI();
       showToast(`Could not switch dataset: ${error.message}`, 'error', 7000);
       try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
@@ -3189,7 +3520,7 @@
     if (state.collectRunning) return;
     const previousMode = state.mode;
     state.collectRunning = true;
-    state.selectedId = null;
+    clearSelection();
     state.brief = null;
     state.briefMode = null;
     state.briefError = null;
@@ -3249,7 +3580,7 @@
       if (state.view === 'part9') loadPart9(true);
     } catch (error) {
       state.mode = previousMode;
-      state.selectedId = null;
+      clearSelection();
       updateModeUI();
       showToast(`Live collection failed: ${error.message}. Showing the ${previousMode} dataset.`, 'error', 8500);
       try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
@@ -3355,14 +3686,25 @@
       if (card) selectAlert(card.dataset.alertId, true);
     });
     $('#detail-content')?.addEventListener('click', (event) => {
+      const incident = event.target.closest('[data-alert-id]');
+      if (incident) { selectAlert(incident.dataset.alertId, true); return; }
       const action = event.target.closest('[data-action]');
       if (!action) return;
       if (action.dataset.action === 'close-detail') closeDetailRail();
       if (action.dataset.action === 'collect') collectLive();
+      if (action.dataset.action === 'open-area') selectArea(action.dataset.areaId);
+      if (action.dataset.action === 'fit-area') showAreaOnMap(action.dataset.areaId);
     });
     $('#brief-layout')?.addEventListener('click', (event) => {
       const printButton = event.target.closest('#print-brief-btn');
       if (printButton) { window.print(); return; }
+      const mapButton = event.target.closest('[data-brief-alert-id]');
+      if (mapButton) {
+        const alertId = mapButton.dataset.briefAlertId;
+        setView('cop');
+        selectAlert(alertId, true);
+        return;
+      }
       const back = event.target.closest('[data-action="back-cop"]');
       if (back) setView('cop');
     });
@@ -3483,6 +3825,7 @@
     initMap();
     bindEvents();
     startClock();
+    await loadRegions();
     try {
       await loadOverview(false);
       if (state.view === 'brief') await loadBrief();
