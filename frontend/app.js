@@ -3,10 +3,9 @@
   'use strict';
 
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const STATE_KEY = 'lattice-mode';
 
   const state = {
-    mode: 'demo',
+    mode: 'live',
     view: 'cop',
     data: null,
     selectedId: null,
@@ -55,7 +54,10 @@
     part9Mode: null,
     part9Loading: false,
     part9Error: null,
-    layers: { alerts: true, thermal: true, seismic: true, news: true, outage: true, aoi: true, places: true },
+    layers: { alerts: true, aoi: true, places: true },
+    sourcesOn: {},
+    anomalyFilter: 'all',
+    nearby: null,
     layerPanelOpen: false,
     toastTimer: null,
   };
@@ -172,6 +174,7 @@
   function clearSelection() {
     state.selectedId = null;
     state.selectedAreaId = null;
+    state.nearby = null;
     state.detailMode = 'alert';
   }
   function regionAreas() {
@@ -273,17 +276,48 @@
   }
   function areaIncidents(area) {
     if (!area) return [];
-    return allAlerts().filter((alert) => {
+    return visibleAlerts().filter((alert) => {
       const found = areaForAlert(alert);
       return found && found.id === area.id;
     });
   }
   function areaRawCount(area) {
     if (!area || !state.data) return 0;
-    return state.data.events.filter((event) =>
+    return visibleEvents().filter((event) =>
       event.location_precision === 'point' && event.lat != null && event.lon != null
       && pointMatchesArea(event.lat, event.lon, area)
     ).length;
+  }
+
+  // ---------- data source filters ----------
+  function sourceOn(sourceId) {
+    return state.sourcesOn[sourceId] !== false;
+  }
+  function alertSourceIds(alert) {
+    const ids = new Set();
+    (alert.events || []).forEach((event) => { if (event.source) ids.add(event.source); });
+    (alert.sources || []).forEach((id) => { if (id) ids.add(id); });
+    return Array.from(ids);
+  }
+  function alertVisibleBySource(alert) {
+    const ids = alertSourceIds(alert);
+    if (!ids.length) return true;
+    return ids.some((id) => sourceOn(id));
+  }
+  function visibleEvents() {
+    return ((state.data && state.data.events) || []).filter((event) => sourceOn(event.source));
+  }
+  function visibleAlerts() {
+    return allAlerts().filter(alertVisibleBySource);
+  }
+  function sourceStatusInfo(source, counts) {
+    if (source.status !== 'wired') return { cls: 'reference', label: 'Reference' };
+    const run = source.latest_run;
+    const count = counts[source.id] || 0;
+    if (!run) return { cls: 'empty', label: 'Not run' };
+    if (run.status === 'ok') return { cls: 'ok', label: count > 0 ? 'Live' : 'Live · no events in 24 h' };
+    if (run.status === 'empty') return { cls: 'warn', label: 'Empty' };
+    return { cls: 'error', label: run.status === 'skipped' ? 'Skipped' : 'Error' };
   }
 
   // ---------- data access ----------
@@ -295,20 +329,6 @@
       throw new Error(`${response.status} ${detail}`.trim());
     }
     return response.json();
-  }
-
-  function pickInitialMode() {
-    const requested = new URLSearchParams(window.location.search).get('mode');
-    if (requested === 'live' || requested === 'demo') return requested;
-    try {
-      const saved = window.localStorage.getItem(STATE_KEY);
-      if (saved === 'live' || saved === 'demo') return saved;
-    } catch (_) { /* storage can be blocked */ }
-    return 'demo';
-  }
-
-  function rememberMode() {
-    try { window.localStorage.setItem(STATE_KEY, state.mode); } catch (_) { /* ignore */ }
   }
 
   // ---------- map ----------
@@ -333,14 +353,17 @@
       raw: L.layerGroup().addTo(map),
       links: L.layerGroup().addTo(map),
       alerts: L.layerGroup().addTo(map),
+      probe: L.layerGroup().addTo(map),
       aoi: L.layerGroup(),
       places: L.layerGroup(),
     };
     map.on('click', (event) => {
       if (state.layerPanelOpen) setLayerPanel(false);
+      closeMoreMenu();
       const target = event && event.originalEvent && event.originalEvent.target;
       if (target && target.closest && target.closest('.area-shape, .leaflet-interactive')) return;
-      if (window.innerWidth <= 1180) closeDetailRail();
+      if (!event || !event.latlng) return;
+      probeNearby(event.latlng.lat, event.latlng.lng);
     });
   }
 
@@ -366,7 +389,8 @@
       });
       polygon.on('click', (event) => {
         if (event && event.originalEvent) L.DomEvent.stopPropagation(event.originalEvent);
-        selectArea(area.id);
+        const latlng = event && event.latlng;
+        if (latlng) probeNearby(latlng.lat, latlng.lng);
       });
       polygon.addTo(mapGroups.aoi);
       const center = area.center && area.center.lat != null && area.center.lon != null
@@ -375,14 +399,22 @@
       const label = isPrimary && area.pir_id
         ? `${area.pir_id} AOI · OPEN AREA REPORT`
         : `${areaLabel(area)} · OPEN AREA REPORT`;
-      L.marker([center.lat, center.lon], {
+      const labelMarker = L.marker([center.lat, center.lon], {
         icon: L.divIcon({
           className: 'aoi-icon',
           html: `<div class="aoi-label ${selected ? 'is-selected' : ''}">${esc(label)}</div>`,
           iconSize: [0, 0],
         }),
-        interactive: false,
-      }).addTo(mapGroups.aoi);
+        interactive: true,
+        keyboard: false,
+        title: `${areaLabel(area)} — open area report`,
+        zIndexOffset: 400,
+      });
+      labelMarker.on('click', (event) => {
+        if (event && event.originalEvent) L.DomEvent.stopPropagation(event.originalEvent);
+        selectArea(area.id);
+      });
+      labelMarker.addTo(mapGroups.aoi);
     });
     const active = currentArea();
     ((active && active.places) || []).forEach((place) => {
@@ -467,24 +499,19 @@
 
   function renderMapLayers() {
     if (!map || !mapGroups || !state.data) return;
-    const data = state.data;
     const selected = getSelected();
     const evidenceIds = new Set(selected ? selected.event_ids : []);
-    const multiSelected = Boolean(selected && selected.tier === 'multi-source');
-    const activeArea = currentArea();
 
     mapGroups.raw.clearLayers();
     mapGroups.links.clearLayers();
     mapGroups.alerts.clearLayers();
+    mapGroups.probe.clearLayers();
 
     // Raw telemetry points only. AOI-scoped feeds are not plotted.
-    data.events.forEach((event) => {
+    visibleEvents().forEach((event) => {
       if (event.location_precision !== 'point' || event.lat == null || event.lon == null) return;
-      if (state.layers[event.category] === false) return;
       const isEvidence = evidenceIds.has(event.id);
-      const outsideArea = Boolean(activeArea && !pointMatchesArea(event.lat, event.lon, activeArea));
-      const dimmed = outsideArea || (!activeArea && multiSelected && !isEvidence);
-      const markerClass = ['evt-marker', isEvidence ? 'is-evidence' : '', dimmed ? 'is-dimmed' : ''].join(' ').trim();
+      const markerClass = ['evt-marker', isEvidence ? 'is-evidence' : ''].join(' ').trim();
       const marker = L.marker([event.lat, event.lon], {
         icon: L.divIcon({
           className: 'evt-icon',
@@ -504,17 +531,16 @@
       marker.addTo(mapGroups.raw);
     });
 
-    // Multi-source alert markers only; raw layers stay separate.
+    // Corroborated alert markers; raw points stay separate.
     if (state.layers.alerts !== false) {
-      data.alerts.forEach((alert) => {
+      visibleAlerts().forEach((alert) => {
+        if (alert.tier !== 'multi-source') return;
         if (alert.lat == null || alert.lon == null) return;
         const isSelected = selected && selected.id === alert.id;
-        const outsideArea = Boolean(activeArea && areaForAlert(alert)?.id !== activeArea.id);
-        const dimmed = outsideArea || (!activeArea && multiSelected && !isSelected);
         const marker = L.marker([alert.lat, alert.lon], {
           icon: L.divIcon({
             className: 'alert-icon',
-            html: `<div class="alert-marker ${isSelected ? 'is-selected' : ''} ${dimmed ? 'is-dimmed' : ''}"><span class="pulse"></span><span class="pulse p2"></span><div class="core">${alert.score}<small>/100</small></div></div>`,
+            html: `<div class="alert-marker ${isSelected ? 'is-selected' : ''}"><span class="pulse"></span><span class="pulse p2"></span><div class="core">${alert.score}<small>/100</small></div></div>`,
             iconSize: [64, 64],
             iconAnchor: [32, 32],
           }),
@@ -532,9 +558,29 @@
       });
     }
 
+    // Search circle for a clicked map point.
+    if (state.nearby) {
+      const { lat, lon, radius } = state.nearby;
+      L.circle([lat, lon], {
+        radius: radius * 1000,
+        color: '#d6f36a',
+        weight: 1.2,
+        opacity: 0.85,
+        dashArray: '4 6',
+        fillColor: '#d6f36a',
+        fillOpacity: 0.05,
+        interactive: false,
+      }).addTo(mapGroups.probe);
+      L.marker([lat, lon], {
+        icon: L.divIcon({ className: 'probe-icon', html: '<div class="probe-cross"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }),
+        interactive: false,
+      }).addTo(mapGroups.probe);
+    }
+
     // Evidence links for the selected alert.
     if (selected && selected.lat != null && selected.lon != null) {
       selected.events.forEach((event) => {
+        if (!sourceOn(event.source)) return;
         if (event.location_precision !== 'point' || event.lat == null || event.lon == null) return;
         L.polyline([[selected.lat, selected.lon], [event.lat, event.lon]], {
           color: catColor(event.category),
@@ -552,10 +598,15 @@
     const alert = allAlerts().find((item) => (item.event_ids || []).includes(eventId));
     if (alert) { selectAlert(alert.id, true); return; }
     const event = (state.data && state.data.events || []).find((item) => item.id === eventId);
-    if (event) {
-      const area = areaForPoint(event.lat, event.lon) || getArea('global_watch');
-      if (area) selectArea(area.id);
-    }
+    if (event && event.lat != null && event.lon != null) probeNearby(event.lat, event.lon);
+  }
+
+  function markSelectedCard(alertId) {
+    $$('.alert-card').forEach((card) => {
+      const on = Boolean(alertId) && card.dataset.alertId === alertId;
+      card.classList.toggle('is-selected', on);
+      card.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
   }
 
   function selectArea(areaId) {
@@ -563,11 +614,9 @@
     if (!area) return;
     state.selectedAreaId = area.id;
     state.selectedId = null;
+    state.nearby = null;
     state.detailMode = 'area';
-    $$('.alert-card').forEach((card) => {
-      card.classList.remove('is-selected');
-      card.setAttribute('aria-pressed', 'false');
-    });
+    markSelectedCard(null);
     renderDetail();
     renderStaticReference();
     renderMapLayers();
@@ -580,20 +629,73 @@
     const alert = allAlerts().find((item) => item.id === alertId);
     if (!alert) return;
     state.selectedId = alertId;
+    state.nearby = null;
     state.detailMode = 'alert';
     const area = areaForAlert(alert);
     if (area) state.selectedAreaId = area.id;
-    $$('.alert-card').forEach((card) => {
-      const on = card.dataset.alertId === alertId;
-      card.classList.toggle('is-selected', on);
-      card.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
+    markSelectedCard(alertId);
     renderDetail();
     renderStaticReference();
     renderMapLayers();
+    renderMapFocus(alert, area);
     updateMapHeading();
     if (openRail) openDetailRail();
-    if (area) showAreaOnMap(area.id);
+  }
+
+  function scrollMapIntoView() {
+    if (window.innerWidth > 900) return;
+    const shell = $('#map-shell');
+    if (!shell) return;
+    const top = shell.getBoundingClientRect().top + window.scrollY;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: Math.max(0, Math.round(top)), behavior: reduce ? 'auto' : 'smooth' });
+  }
+
+  function renderMapFocus(alert, area) {
+    if (!map) return;
+    if (alert.lat == null || alert.lon == null) {
+      if (area) showAreaOnMap(area.id);
+      return;
+    }
+    scrollMapIntoView();
+    requestAnimationFrame(() => {
+      if (!map) return;
+      map.invalidateSize();
+      const points = [[Number(alert.lat), Number(alert.lon)]];
+      (alert.events || []).forEach((event) => {
+        if (event.location_precision === 'point' && event.lat != null && event.lon != null) {
+          points.push([Number(event.lat), Number(event.lon)]);
+        }
+      });
+      const bounds = L.latLngBounds(points);
+      if (!bounds.isValid()) return;
+      map.fitBounds(bounds, { paddingTopLeft: [64, 84], paddingBottomRight: [64, 84], maxZoom: 9, animate: true });
+    });
+  }
+
+  function nearbyAlerts() {
+    const probe = state.nearby;
+    if (!probe) return [];
+    return visibleAlerts()
+      .filter((alert) => alert.lat != null && alert.lon != null)
+      .map((alert) => ({
+        alert,
+        km: distanceKm(probe.lat, probe.lon, Number(alert.lat), Number(alert.lon)),
+      }))
+      .filter((item) => item.km <= probe.radius)
+      .sort((a, b) => a.km - b.km);
+  }
+
+  function probeNearby(lat, lon, radiusKm) {
+    if (lat == null || lon == null) return;
+    const radius = radiusKm || (state.nearby && state.nearby.radius) || 150;
+    state.nearby = { lat: Number(lat), lon: Number(lon), radius };
+    state.selectedId = null;
+    state.detailMode = 'nearby';
+    markSelectedCard(null);
+    renderMapLayers();
+    renderDetail();
+    openDetailRail();
   }
 
   function openDetailRail() {
@@ -616,19 +718,14 @@
   function renderLayerPanel() {
     if (!state.data) return;
     const data = state.data;
-    const pointEvents = data.events.filter((event) => event.location_precision === 'point');
-    const countThermal = pointEvents.filter((event) => event.category === 'thermal').length;
-    const countSeismic = pointEvents.filter((event) => event.category === 'seismic').length;
     const nonspatial = data.metrics.nonspatial_events;
-    const liveLabel = data.mode === 'demo' ? 'Telemetry · demo' : 'Live telemetry';
+    const liveLabel = 'Live telemetry';
     $('#layer-panel').innerHTML = `
       <div class="layer-head"><span>Map layers</span><button class="layer-close" type="button" data-action="close-layers" aria-label="Close layers">×</button></div>
       <div class="layer-group">
         <div class="layer-group-title"><span style="width:5px;height:5px;border-radius:50%;background:var(--coral)"></span>${liveLabel}<span class="layer-group-tag">EVENTS</span></div>
-        ${layerRowHtml('alerts', 'Multi-source alerts', data.alerts.length, '#ff6b4b', 'Tier: multi-source')}
-        ${layerRowHtml('thermal', 'Thermal anomalies', countThermal, '#ff6b45', 'VIIRS clusters')}
-        ${layerRowHtml('seismic', 'Seismic events', countSeismic, '#f3c969', 'M≥2.5 · weak in AOI')}
-        <p class="layer-note">${nonspatial} AOI-scoped wire/outage signal${nonspatial === 1 ? '' : 's'} not plotted — no point geometry.</p>
+        ${layerRowHtml('alerts', 'Corroborated alerts', data.alerts.length, '#ff6b4b', 'Tier: multi-source')}
+        <p class="layer-note">Data source toggles are in the left panel. ${nonspatial} AOI-scoped signal${nonspatial === 1 ? '' : 's'} not plotted — no point geometry.</p>
       </div>
       <div class="layer-group">
         <div class="layer-group-title"><span style="width:7px;height:7px;border:1px dashed #b6c2bd;border-radius:2px"></span>Static reference<span class="layer-group-tag">HYGIENE</span></div>
@@ -639,10 +736,10 @@
   }
 
   function updateLayerButton() {
-    const total = ['alerts', 'thermal', 'seismic', 'aoi', 'places'].length;
-    const active = ['alerts', 'thermal', 'seismic', 'aoi', 'places'].filter((key) => state.layers[key] !== false).length;
+    const keys = ['alerts', 'aoi', 'places'];
+    const active = keys.filter((key) => state.layers[key] !== false).length;
     const counter = $('#layers-count');
-    if (counter) { counter.textContent = `${active}/${total}`; counter.title = `${active} of ${total} map layers on`; }
+    if (counter) { counter.textContent = `${active}/${keys.length}`; counter.title = `${active} of ${keys.length} map layers on`; }
   }
 
   function setLayerPanel(open) {
@@ -663,23 +760,17 @@
     const runs = data.runs || [];
     const okRuns = runs.filter((run) => run.status === 'ok');
     const latestRun = runs.reduce((latest, run) => (!latest || run.finished_at > latest.finished_at ? run : latest), null);
-    let cls = 'is-demo', label = 'DEMO DATASET';
-    let message = 'Synthetic signals for interface evaluation — not live intelligence.';
-    let right = 'Refreshes every 6 h';
-    if (data.mode === 'live') {
-      if (!runs.length) {
-        cls = 'is-warn'; label = 'LIVE / NOT COLLECTED';
-        message = 'No live collection has run yet. Use Collect live to poll the wired feeds.';
-        right = 'Public proxy feeds only';
-      } else if (!okRuns.length) {
-        cls = 'is-warn'; label = 'LIVE / NO DATA';
-        message = 'The latest live run returned no usable data. Read the data gaps.';
-        right = `${fmtDayTime(latestRun.finished_at)}`;
-      } else {
-        cls = 'is-live'; label = 'LIVE PUBLIC FEEDS';
-        message = `Latest collection ${fmtDayTime(latestRun.finished_at)}. Raw feeds are stored; alerts rebuild only from the latest lookback.`;
-        right = `${okRuns.length} of ${runs.length} wired feeds returned usable data`;
-      }
+    let cls = 'is-warn', label = 'LIVE / NOT COLLECTED';
+    let message = 'No live collection has run yet. Use Run collection to poll the wired feeds.';
+    let right = 'Public proxy feeds only';
+    if (runs.length && !okRuns.length) {
+      label = 'LIVE / NO DATA';
+      message = 'The latest live run returned no usable data. Read the data gaps.';
+      right = `${fmtDayTime(latestRun.finished_at)}`;
+    } else if (okRuns.length) {
+      cls = 'is-live'; label = 'LIVE PUBLIC FEEDS';
+      message = `Latest collection ${fmtDayTime(latestRun.finished_at)}. Raw feeds are stored; alerts rebuild only from the latest lookback.`;
+      right = `${okRuns.length} of ${runs.length} wired feeds returned usable data`;
     }
     strip.className = `notice-strip ${cls}`;
     $('#notice-text').innerHTML = `<b>${esc(label)}</b>${esc(message)}`;
@@ -693,30 +784,14 @@
       '<em>disruptive maritime security event</em>'
     );
     $('#pir-card').innerHTML = `
-      <div class="eyebrow-row"><span class="eyebrow accent">${esc(pir.id)} / ${esc(pir.name)}</span><span class="eyebrow">Lookback ${esc(pir.lookback_hours)} h</span></div>
+      <div class="eyebrow-row"><span class="eyebrow accent">${esc(pir.id)} / ${esc(pir.name)}</span><span class="eyebrow">${esc(pir.lookback_hours)} h lookback</span></div>
       <h1>${question}</h1>
-      <p class="pir-intent">${esc(pir.intent)}</p>
       <div class="rule-strip">
         <div class="rule-item"><span class="rule-value">2+</span><span class="rule-label">feeds</span></div>
         <div class="rule-item"><span class="rule-value">${esc(pir.radius_km)} km</span><span class="rule-label">radius</span></div>
         <div class="rule-item"><span class="rule-value">${esc(pir.window_hours)} h</span><span class="rule-label">window</span></div>
       </div>`;
     updateMapHeading();
-  }
-
-  function renderMetrics() {
-    const m = state.data.metrics;
-    const tiles = [
-      { label: 'Multi-source', value: m.multi_source_alerts, cls: m.multi_source_alerts ? 'is-hot' : '' },
-      { label: 'Unconfirmed', value: m.unconfirmed_signals, cls: m.unconfirmed_signals ? 'is-warm' : '' },
-      { label: 'Raw signals · 24h', value: m.raw_events_24h, cls: '' },
-      { label: 'Sources in view', value: m.sources_in_view, suffix: '/4', cls: m.sources_in_view ? 'is-live' : '' },
-    ];
-    $('#metrics-grid').innerHTML = tiles.map((tile) => `
-      <div class="metric ${tile.cls}">
-        <div class="metric-top"><span class="metric-label">${esc(tile.label)}</span><span class="metric-dot"></span></div>
-        <div class="metric-value">${esc(tile.value)}${tile.suffix ? `<small>${esc(tile.suffix)}</small>` : ''}</div>
-      </div>`).join('');
   }
 
   function sourceTagsHtml(alert) {
@@ -750,39 +825,71 @@
     return `<div class="feed-empty"><strong>${esc(title)}</strong><p>${esc(body)}</p></div>`;
   }
 
-  function renderFeeds() {
+  function renderSources() {
+    const host = $('#source-list');
+    const refHost = $('#source-ref');
+    if (!host || !state.data) return;
     const data = state.data;
-    const alerts = data.alerts || [];
-    const signals = data.signals || [];
-    $('#multi-count').textContent = String(alerts.length);
-    $('#signal-count').textContent = String(signals.length);
-    if (alerts.length) {
-      $('#alert-list').innerHTML = alerts.map((alert) => alertCardHtml(alert, false)).join('');
-    } else {
-      const body = data.mode === 'live'
-        ? 'No cluster of two or more independent feeds met the rule in the last 24 h. Raw signals and data gaps remain visible.'
-        : 'No cluster of two or more independent feeds met the rule in the last 24 h.';
-      $('#alert-list').innerHTML = emptyFeedHtml('No corroborated alert', body);
-    }
-    if (signals.length) {
-      $('#signal-list').innerHTML = signals.map((signal) => alertCardHtml(signal, true)).join('');
-    } else {
-      $('#signal-list').innerHTML = emptyFeedHtml('No unconfirmed point signals', 'Single-feed thermal or seismic clusters will appear here when they are present.');
+    const counts = {};
+    data.events.forEach((event) => { counts[event.source] = (counts[event.source] || 0) + 1; });
+    const wired = (data.sources || []).filter((source) => source.status === 'wired');
+    const reference = (data.sources || []).filter((source) => source.status !== 'wired');
+    host.innerHTML = wired.map((source) => {
+      const status = sourceStatusInfo(source, counts);
+      const count = counts[source.id] || 0;
+      const checked = sourceOn(source.id);
+      const run = source.latest_run;
+      const note = run && run.message ? ` title="${esc(run.message)}"` : ` title="${esc(source.role || source.name)}"`;
+      return `<label class="layer-row source-row ${checked ? '' : 'is-off'}"${note}>
+        <input type="checkbox" data-source="${esc(source.id)}" ${checked ? 'checked' : ''}>
+        <span class="checkbox-ui"></span>
+        <span class="source-status-dot is-${status.cls}"></span>
+        <span class="layer-row-body"><span class="layer-row-name">${esc(source.name)}</span><span class="layer-row-sub">${esc(status.label)}</span></span>
+        <span class="layer-count">${count}</span>
+      </label>`;
+    }).join('');
+    const on = wired.filter((source) => sourceOn(source.id)).length;
+    const counter = $('#source-count');
+    if (counter) counter.textContent = `${on}/${wired.length} on`;
+    if (refHost) {
+      refHost.innerHTML = reference.length
+        ? `<details class="source-ref-details"><summary>${reference.length} reference source${reference.length === 1 ? '' : 's'} · not polled</summary><ul>${reference.map((source) => `<li>${esc(source.name)}</li>`).join('')}</ul></details>`
+        : '';
     }
   }
 
-  function renderGaps() {
-    const gaps = (state.data.data_gaps || []).slice(0, 3);
-    $('#left-gaps').innerHTML = `<span class="eyebrow">Collection gaps</span><ul>${gaps.map((gap) => `<li>${esc(gap)}</li>`).join('')}</ul>`;
+  function renderFeeds() {
+    const data = state.data;
+    const all = visibleAlerts();
+    const multi = all.filter((alert) => alert.tier === 'multi-source');
+    const signals = all.filter((alert) => alert.tier !== 'multi-source');
+    const filter = state.anomalyFilter;
+    const shown = filter === 'multi' ? multi : filter === 'unconfirmed' ? signals : [...multi, ...signals];
+    $('#anomaly-count').textContent = String(shown.length);
+    $$('#anomaly-filters .filter-chip').forEach((chip) => {
+      const active = chip.dataset.anomalyFilter === filter;
+      chip.classList.toggle('is-active', active);
+      chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    if (!shown.length) {
+      const body = all.length
+        ? 'No anomaly matches this tier filter. Pick another filter or turn on more data sources.'
+        : (data.mode === 'live'
+          ? 'No cluster of two or more independent feeds met the rule in the last 24 h. Check the data sources for gaps.'
+          : 'No cluster of two or more independent feeds met the rule in the last 24 h.');
+      $('#anomaly-list').innerHTML = emptyFeedHtml('No anomalies in view', body);
+      return;
+    }
+    $('#anomaly-list').innerHTML = shown.map((alert) => alertCardHtml(alert, true)).join('');
   }
 
   function renderLegend() {
     const data = state.data;
-    const pointCats = [...new Set(data.events.filter((event) => event.location_precision === 'point').map((event) => event.category))];
+    const pointCats = [...new Set(visibleEvents().filter((event) => event.location_precision === 'point').map((event) => event.category))];
     const order = ['thermal', 'seismic', 'news', 'outage', 'maritime', 'air', 'other'];
     const ordered = order.filter((category) => pointCats.includes(category));
     const items = [];
-    if (data.alerts.length) items.push('<span class="legend-item"><i class="legend-ring"></i>Multi-source alert</span>');
+    if (data.alerts.some(alertVisibleBySource)) items.push('<span class="legend-item"><i class="legend-ring"></i>Corroborated alert</span>');
     ordered.forEach((category) => {
       items.push(`<span class="legend-item"><i class="legend-dot" style="--cat:${catColor(category)}"></i>${esc(catLabel(category))}</span>`);
     });
@@ -792,38 +899,6 @@
     $('#map-nonspatial').textContent = n > 0
       ? `${n} AOI-scoped signal${n === 1 ? '' : 's'} without point geometry — not plotted`
       : 'All signals in view have point geometry';
-  }
-
-  function renderTimeline() {
-    const data = state.data;
-    const nowMs = Date.parse(data.generated_at);
-    const startMs = nowMs - 24 * 3600 * 1000;
-    const bins = Array.from({ length: 24 }, () => ({}));
-    data.events.forEach((event) => {
-      const t = Date.parse(event.observed_at);
-      const index = Math.floor((t - startMs) / 3600000);
-      if (index >= 0 && index < 24) bins[index][event.category] = (bins[index][event.category] || 0) + 1;
-    });
-    const totals = bins.map((bin) => Object.values(bin).reduce((sum, value) => sum + value, 0));
-    const max = Math.max(1, ...totals);
-    $('#timeline-bars').innerHTML = bins.map((bin, index) => {
-      const total = totals[index];
-      const hoursAgo = 23 - index;
-      const label = `${hoursAgo}h ago · ${total} signal${total === 1 ? '' : 's'}`;
-      if (!total) return `<div class="tl-bin" title="${esc(label)}"><div class="tl-stack is-empty"></div></div>`;
-      const segments = Object.entries(bin).map(([category, count]) =>
-        `<span class="tl-seg" style="flex:${count};background:${catColor(category)}"></span>`
-      ).join('');
-      const height = Math.max(10, Math.round((total / max) * 100));
-      return `<div class="tl-bin" title="${esc(label)}"><div class="tl-stack" style="height:${height}%">${segments}</div></div>`;
-    }).join('');
-    const latest = data.metrics.latest_observation;
-    let summary = 'No raw signals in 24 h';
-    if (latest) {
-      const age = Math.max(0, Math.round((nowMs - Date.parse(latest)) / 1000));
-      summary = `${data.metrics.raw_events_24h} event${data.metrics.raw_events_24h === 1 ? '' : 's'} · newest ${humanizeAge(age)}`;
-    }
-    $('#timeline-summary').textContent = summary;
   }
 
   // ---------- detail rail ----------
@@ -975,7 +1050,7 @@
 
   function emptyDetailHtml() {
     const data = state.data;
-    let body = 'Select an alert or raw signal to inspect its evidence chain and link graph.';
+    let body = 'Click an anomaly in the list to locate it on the map. Click the map to see anomalies close by.';
     if (data && data.mode === 'live') {
       body = (data.runs || []).length
         ? 'No point-anchored alert is stored for the live dataset. Raw signals and collection gaps remain visible.'
@@ -987,9 +1062,49 @@
     return `<div class="detail-empty"><div class="detail-empty-icon">${ICON_RADAR}</div><h3>No signal selected</h3><p>${esc(body)}</p>${action}</div>`;
   }
 
+  function renderNearbyPanel() {
+    const host = $('#detail-content');
+    const probe = state.nearby;
+    if (!host || !probe) return;
+    const items = nearbyAlerts();
+    const radii = [50, 150, 400];
+    const list = items.length
+      ? `<div class="card-stack compact nearby-list">${items.map((item) => {
+          const alert = item.alert;
+          const km = item.km < 1 ? '<1' : String(Math.round(item.km));
+          const multi = alert.tier === 'multi-source';
+          return `<button class="alert-card nearby-card ${multi ? 'tier-multi' : ''}" type="button" data-alert-id="${esc(alert.id)}" aria-pressed="false">
+            <span class="alert-top"><span class="tier-chip ${multi ? 'multi-source' : 'unconfirmed'}">${multi ? '<i></i>Corroborated' : 'Unconfirmed'}</span><span class="nearby-dist">${km} km</span></span>
+            <span class="alert-title">${esc(alert.title)}</span>
+            <span class="alert-loc">${ICON_PIN}${esc(alert.location_name)}</span>
+            <span class="alert-sources">${sourceTagsHtml(alert)}</span>
+          </button>`;
+        }).join('')}</div>`
+      : '<div class="area-empty"><strong>No anomalies this close</strong><p>No visible anomaly lies inside this circle. Pick a larger radius or turn on more data sources.</p></div>';
+    host.innerHTML = `
+      <div class="detail-scroll">
+        <div class="detail-top">
+          <div class="detail-crumb"><span class="eyebrow">Map point</span><span class="detail-id">${esc(fmtCoord(probe.lat, probe.lon))}</span></div>
+          <button class="icon-btn detail-close" type="button" data-action="close-detail" aria-label="Close detail">×</button>
+        </div>
+        <div class="detail-hero">
+          <div class="detail-hero-main">
+            <span class="eyebrow area-kind">Nearby anomalies</span>
+            <h2 class="detail-title">${items.length} within ${esc(probe.radius)} km</h2>
+          </div>
+        </div>
+        <p class="detail-summary">Click an anomaly to open its report and center the map on it. Only data sources that are toggled on are included.</p>
+        <div class="nearby-radius" role="group" aria-label="Search radius">
+          ${radii.map((r) => `<button class="filter-chip ${r === probe.radius ? 'is-active' : ''}" type="button" data-nearby-radius="${r}">${r} km</button>`).join('')}
+        </div>
+        ${list}
+      </div>`;
+  }
+
   function renderDetail() {
     const host = $('#detail-content');
     if (!host) return;
+    if (state.detailMode === 'nearby' && state.nearby) { renderNearbyPanel(); return; }
     if (state.detailMode === 'area') {
       const area = getArea(state.selectedAreaId);
       if (area) { renderAreaReport(area); return; }
@@ -1391,7 +1506,7 @@
       </div>`;
     } else {
       grid = `<div class="tc-grid">
-        <article class="tc-card tc-empty-card"><span class="eyebrow">LIVE TRADECRAFT / NO CLAIM GRAPH</span><h2>${(tc.snapshots || []).length ? 'Snapshots are stored, but no live claim graph exists.' : 'No live tradecraft case is stored.'}</h2><p>The live layer shows only what keyless public feeds return. Run a live collection to store NOAA SWPC Kp and capture snapshots through the API. No synthetic records are mixed in.</p><ul class="tc-gap-list">${(tc.gaps || []).map((gap) => `<li>${esc(gap)}</li>`).join('')}</ul><button type="button" class="tc-btn" data-tc-demo>Open the synthetic Demo exercise</button></article>
+        <article class="tc-card tc-empty-card"><span class="eyebrow">LIVE TRADECRAFT / NO CLAIM GRAPH</span><h2>${(tc.snapshots || []).length ? 'Snapshots are stored, but no live claim graph exists.' : 'No live tradecraft case is stored.'}</h2><p>The live layer shows only what keyless public feeds return. Run a live collection to store NOAA SWPC Kp and capture snapshots through the API. No synthetic records are mixed in.</p><ul class="tc-gap-list">${(tc.gaps || []).map((gap) => `<li>${esc(gap)}</li>`).join('')}</ul></article>
         ${tcLiveSnapshotsHtml(tc)}
         <article class="tc-card tc-kp-card">${tcKpHtml(tc.space_weather)}</article>
         <article class="tc-card tc-triggers-card"><div class="tc-card-head"><div><span class="eyebrow">FUSION TRIGGERS / PART 1 + PART 2</span><h2>What fires, and what is missing?</h2></div></div><div class="tc-trigger-list">${tcTriggersHtml(tc)}</div></article>
@@ -1537,7 +1652,7 @@
     return `<article class="hub-card hub-span-7">
       <div class="hub-card-head"><div><span class="eyebrow">ICS 206-01 PROVENANCE</span><h2>Every claim, every limit</h2></div>${hubChip(`${prov.claims_complete}/${prov.claims_total} COMPLETE`, prov.all_complete ? 'acid' : 'warn')}</div>
       <p class="hub-note">Retention must be ≥ ${esc(prov.min_retention_days)} days for bottom-line findings. AI/CV limits are required when a classifier tags a claim. ${prov.bottom_line_retention_ok ? 'Bottom-line retention passes.' : 'Bottom-line retention is not met.'}</p>
-      ${rows || '<div class="hub-empty-inline">No claims stored in this dataset. Provenance checks run when claims exist; Demo shows six synthetic claims.</div>'}
+      ${rows || '<div class="hub-empty-inline">No claims stored in this dataset. Provenance checks run when claims exist.</div>'}
     </article>`;
   }
 
@@ -1576,7 +1691,7 @@
         <div class="hub-gate-box"><span class="eyebrow">INTERFERENCE CROSS-CHECK</span><p>gpsjam: <b>${gpsjam ? (gpsjam.active ? 'active' : 'not active') : 'no state stored'}</b> · SWPC Kp: <b>${esc(gate.interference?.kp_status || 'unknown')}</b>${gate.interference?.kp_storm ? ' (storm)' : ''}</p><p class="hub-foot">${esc((gate.reasons || []).slice(0, 2).join(' · '))}</p></div>
         <div class="hub-gate-box"><span class="eyebrow">WHY IT IS A LEAD, NOT PROOF</span><p>Injected AIS motion outside active interference, plus unmatched SAR and a sanctions hit, triggers high-priority human review only.</p><p class="hub-foot">Unmatched SAR: ${gate.sar_unmatched ? 'present' : 'missing'} · sanctions hit: ${gate.sanctions_hit ? 'present' : 'missing'}${(gate.missing || []).length ? ` · missing: ${esc(gate.missing.join(', '))}` : ''}</p></div>
       </div>
-      <div class="hub-anomalies">${anomalies.length ? anomalies.map((item) => `<div class="hub-anomaly is-${esc(item.category)}"><span class="hub-anomaly-kind">${esc(item.kind.replace(/_/g, ' '))}</span><span class="hub-anomaly-cat">${esc(item.category)}</span><p>${esc(item.detail)}</p><span class="hub-mono">${esc(item.distance_km ?? '—')} km · ${item.implied_speed_kn != null ? `${esc(item.implied_speed_kn)} kn` : 'n/a'} · ${esc(fmtDayTime(item.to_time))}</span></div>`).join('') : '<div class="hub-empty-inline">No AIS anomalies stored. No live AIS track is polled in v0.3; Demo uses a synthetic track.</div>'}</div>
+      <div class="hub-anomalies">${anomalies.length ? anomalies.map((item) => `<div class="hub-anomaly is-${esc(item.category)}"><span class="hub-anomaly-kind">${esc(item.kind.replace(/_/g, ' '))}</span><span class="hub-anomaly-cat">${esc(item.category)}</span><p>${esc(item.detail)}</p><span class="hub-mono">${esc(item.distance_km ?? '—')} km · ${item.implied_speed_kn != null ? `${esc(item.implied_speed_kn)} kn` : 'n/a'} · ${esc(fmtDayTime(item.to_time))}</span></div>`).join('') : '<div class="hub-empty-inline">No AIS anomalies stored. No live AIS track is polled in v0.3.</div>'}</div>
       ${points.length ? `<details class="hub-details"><summary>Track points (${points.length})</summary><div class="hub-scroll"><table class="hub-table"><thead><tr><th>#</th><th>Observed</th><th>Lat</th><th>Lon</th><th>Speed kn</th></tr></thead><tbody>${points.map((p) => `<tr><td>${esc(p.point_seq)}</td><td>${hubTime(p.observed_at)}</td><td>${esc(p.lat)}</td><td>${esc(p.lon)}</td><td>${esc(p.speed_kn ?? '—')}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
       <div class="hub-notproof"><b>Kpler sample</b><span>${esc(gate.kpler_note || '')}</span></div>
     </article>`;
@@ -1800,7 +1915,7 @@
     if (!host) return;
     const p = state.part4 && state.part4.mode === state.mode ? state.part4 : null;
     if (!p) {
-      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 4 / ADDITIONS &amp; 2026 OVERRIDES</span><h2>${state.part4Error ? 'Part 4 request failed.' : 'Loading Part 4…'}</h2><p>${esc(state.part4Error || 'Reading OSS platform slots, free-source stubs, 2026 overrides, scope boundary, and shared-spine reuse.')}</p>${state.part4Error ? `<button type="button" class="hub-btn" data-part4-retry>Retry</button> <button type="button" class="hub-btn" data-part4-demo>Open Demo</button>` : ''}</article>`;
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 4 / ADDITIONS &amp; 2026 OVERRIDES</span><h2>${state.part4Error ? 'Part 4 request failed.' : 'Loading Part 4…'}</h2><p>${esc(state.part4Error || 'Reading OSS platform slots, free-source stubs, 2026 overrides, scope boundary, and shared-spine reuse.')}</p>${state.part4Error ? `<button type="button" class="hub-btn" data-part4-retry>Retry</button>` : ''}</article>`;
       return;
     }
     host.innerHTML = `${part4HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
@@ -1875,7 +1990,7 @@
     </article>`).join('');
     return `<article class="hub-card hub-span-12">
       <div class="hub-card-head"><div><span class="eyebrow">CROSS-PLANE MOSAIC JOIN KEYS / FIVE PATTERNS</span><h2>What joins to what?</h2></div>${hubChip(`${patterns.length} PATTERNS`, 'idle')}</div>
-      <p class="hub-note">Join keys are listed per pattern. Demo cases exercise each pattern with synthetic records only. Live mode has no plane records, so nothing is joined.</p>
+      <p class="hub-note">Join keys are listed per pattern. Live mode has no plane records, so nothing is joined.</p>
       <div class="p5-patterns">${rows}</div>
     </article>`;
   }
@@ -1944,7 +2059,7 @@
       </details>`;
     }).join('');
     return `<article class="hub-card hub-span-12">
-      <div class="hub-card-head"><div><span class="eyebrow">CANDIDATE MOSAIC LEADS / SYNTHETIC DEMO</span><h2>${cases.length ? `${cases.length} candidates, ${p.summary.promoted} promoted` : 'No cross-plane candidates'}</h2></div>${hubChip(`${p.summary.promoted ?? 0} PROMOTED`, p.summary.promoted ? 'acid' : 'idle')}</div>
+      <div class="hub-card-head"><div><span class="eyebrow">CANDIDATE MOSAIC LEADS / LIVE RECORDS ONLY</span><h2>${cases.length ? `${cases.length} candidates, ${p.summary.promoted} promoted` : 'No cross-plane candidates'}</h2></div>${hubChip(`${p.summary.promoted ?? 0} PROMOTED`, p.summary.promoted ? 'acid' : 'idle')}</div>
       <p class="hub-note">${cases.length ? 'Promoted cases are review leads only, not proof of intent or wrongdoing. Held cases stay with human review. Expand a row for planes, join keys, and filter checks.' : 'Live Part 5 has no plane records. Every source is a stub or manual slot, so no join can run and no candidate is invented.'}</p>
       <div class="p5-cases">${body || '<div class="hub-empty-inline">No cross-plane records in live mode. All 21 free-source stubs, the FCC manual web form slot, and the BIS rule watch return zero records.</div>'}</div>
     </article>`;
@@ -1994,7 +2109,7 @@
     if (!host) return;
     const p = state.part5 && state.part5.mode === state.mode ? state.part5 : null;
     if (!p) {
-      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 5 / FREE MOSAIC TRIANGULATION</span><h2>${state.part5Error ? 'Part 5 request failed.' : 'Loading Part 5…'}</h2><p>${esc(state.part5Error || 'Reading join patterns, candidate guardrails, source stubs, exclusions, and shared-spine reuse.')}</p>${state.part5Error ? `<button type="button" class="hub-btn" data-part5-retry>Retry</button> <button type="button" class="hub-btn" data-part5-demo>Open Demo</button>` : ''}</article>`;
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 5 / FREE MOSAIC TRIANGULATION</span><h2>${state.part5Error ? 'Part 5 request failed.' : 'Loading Part 5…'}</h2><p>${esc(state.part5Error || 'Reading join patterns, candidate guardrails, source stubs, exclusions, and shared-spine reuse.')}</p>${state.part5Error ? `<button type="button" class="hub-btn" data-part5-retry>Retry</button>` : ''}</article>`;
       return;
     }
     host.innerHTML = `${part5HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
@@ -2183,7 +2298,7 @@
     if (!host) return;
     const p = state.part6 && state.part6.mode === state.mode ? state.part6 : null;
     if (!p) {
-      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 6 / RATE LIMITING &amp; 30-MINUTE CADENCE</span><h2>${state.part6Error ? 'Part 6 request failed.' : 'Loading Part 6…'}</h2><p>${esc(state.part6Error || 'Reading provider policies, token buckets, cache state, and circuit health.')}</p>${state.part6Error ? `<button type="button" class="hub-btn" data-part6-retry>Retry</button> <button type="button" class="hub-btn" data-part6-demo>Open Demo</button>` : ''}</article>`;
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 6 / RATE LIMITING &amp; 30-MINUTE CADENCE</span><h2>${state.part6Error ? 'Part 6 request failed.' : 'Loading Part 6…'}</h2><p>${esc(state.part6Error || 'Reading provider policies, token buckets, cache state, and circuit health.')}</p>${state.part6Error ? `<button type="button" class="hub-btn" data-part6-retry>Retry</button>` : ''}</article>`;
       return;
     }
     host.innerHTML = `${part6HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
@@ -2394,7 +2509,7 @@
     </tr>`).join('');
     return `<article class="hub-card hub-span-12">
       <div class="hub-card-head"><div><span class="eyebrow">FREE PROXY SOURCE REGISTER / $0 ONLY</span><h2>${esc(rows.length)} sources, ${esc(p.summary?.wired_sources ?? 0)} wired, ${esc(p.summary?.stub_sources ?? 0)} stub</h2></div>${hubChip('NO PAID / NO RAW WAVEFORM', 'acid')}</div>
-      <p class="hub-note">Every live source is free or keyless and polled through the guard. Stubs send no request. Reused sources read existing Part 1/3 rows. Demo rows are synthetic only.</p>
+      <p class="hub-note">Every live source is free or keyless and polled through the guard. Stubs send no request. Reused sources read existing Part 1/3 rows.</p>
       <div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Source</th><th>Domain</th><th>Status / cost</th><th>Access</th><th>Licence</th><th>Rule</th></tr></thead><tbody>${body}</tbody></table></div>
     </article>`;
   }
@@ -2421,7 +2536,7 @@
     if (!host) return;
     const p = state.part7 && state.part7.mode === state.mode ? state.part7 : null;
     if (!p) {
-      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 7 / CROSS-DOMAIN PHYSICAL PROXY FUSION</span><h2>${state.part7Error ? 'Part 7 request failed.' : 'Loading Part 7…'}</h2><p>${esc(state.part7Error || 'Reading proxy observations, rolling baselines, disconfirmation checks and promoted alerts.')}</p>${state.part7Error ? `<button type="button" class="hub-btn" data-part7-retry>Retry</button> <button type="button" class="hub-btn" data-part7-demo>Open Demo</button>` : ''}</article>`;
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 7 / CROSS-DOMAIN PHYSICAL PROXY FUSION</span><h2>${state.part7Error ? 'Part 7 request failed.' : 'Loading Part 7…'}</h2><p>${esc(state.part7Error || 'Reading proxy observations, rolling baselines, disconfirmation checks and promoted alerts.')}</p>${state.part7Error ? `<button type="button" class="hub-btn" data-part7-retry>Retry</button>` : ''}</article>`;
       return;
     }
     host.innerHTML = `${part7HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
@@ -2642,7 +2757,7 @@
     }).join('');
     return `<article class="hub-card hub-span-12">
       <div class="hub-card-head"><div><span class="eyebrow">RECENT RADAR &amp; WEATHER ROWS / radar_observations</span><h2>Latest ${esc(rows.length)} of ${esc(p.summary?.observations_total ?? 0)}</h2></div>${hubChip(`${esc(p.summary?.flagged_scans ?? 0)} FLAGGED SCANS`, p.summary?.flagged_scans ? 'amber' : 'idle')}</div>
-      <p class="hub-note">Radar scans log the low-CC return and peak reflectivity. NWS rows log the weather gate per station. Demo context rows fill the air, thermal, and news slots; live mode reads Part 1 FIRMS/GDELT events and never mixes demo rows.</p>
+      <p class="hub-note">Radar scans log the low-CC return and peak reflectivity. NWS rows log the weather gate per station. Live mode reads Part 1 FIRMS/GDELT events and never mixes in synthetic rows.</p>
       ${rows.length ? `<div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Observed</th><th>Kind / station</th><th>Signal</th><th>Weather gate</th><th>State</th></tr></thead><tbody>${body}</tbody></table></div>` : '<div class="hub-empty-inline">No radar observations yet. Live scans are logged by the guarded connectors on each 30-minute cycle.</div>'}
     </article>`;
   }
@@ -2668,7 +2783,7 @@
     </tr>`).join('');
     return `<article class="hub-card hub-span-12">
       <div class="hub-card-head"><div><span class="eyebrow">FREE RADAR SOURCE REGISTER / $0 ONLY</span><h2>${esc(rows.length)} sources, ${esc(p.summary?.wired_sources ?? 0)} wired, ${esc(p.summary?.stub_sources ?? 0)} stub</h2></div>${hubChip('NO PAID / NO RAW WAVEFORM', 'acid')}</div>
-      <p class="hub-note">Every live source is free or keyless and polled through the guard. Stubs send no request. Reused sources read existing Part 1 rows. Demo rows are synthetic only.</p>
+      <p class="hub-note">Every live source is free or keyless and polled through the guard. Stubs send no request. Reused sources read existing Part 1 rows.</p>
       <div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Source</th><th>Domain</th><th>Status / cost</th><th>Access</th><th>Licence</th><th>Rule</th></tr></thead><tbody>${body}</tbody></table></div>
     </article>`;
   }
@@ -2678,7 +2793,7 @@
     if (!host) return;
     const p = state.part8 && state.part8.mode === state.mode ? state.part8 : null;
     if (!p) {
-      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 8 / WEATHER RADAR PARTICULATE &amp; CHAFF PROXY</span><h2>${state.part8Error ? 'Part 8 request failed.' : 'Loading Part 8…'}</h2><p>${esc(state.part8Error || 'Reading NEXRAD scans, NWS weather context, dual-polarization checks and promoted alerts.')}</p>${state.part8Error ? `<button type="button" class="hub-btn" data-part8-retry>Retry</button> <button type="button" class="hub-btn" data-part8-demo>Open Demo</button>` : ''}</article>`;
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 8 / WEATHER RADAR PARTICULATE &amp; CHAFF PROXY</span><h2>${state.part8Error ? 'Part 8 request failed.' : 'Loading Part 8…'}</h2><p>${esc(state.part8Error || 'Reading NEXRAD scans, NWS weather context, dual-polarization checks and promoted alerts.')}</p>${state.part8Error ? `<button type="button" class="hub-btn" data-part8-retry>Retry</button>` : ''}</article>`;
       return;
     }
     host.innerHTML = `${part8HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
@@ -2911,7 +3026,7 @@
     }).join('');
     return `<article class="hub-card hub-span-12">
       <div class="hub-card-head"><div><span class="eyebrow">RECENT CONTEXT ROWS / context_observations</span><h2>Latest ${esc(rows.length)} of ${esc(p.summary?.observations_total ?? 0)}</h2></div>${hubChip(`${esc(p.summary?.flagged_triggers ?? 0)} FLAGGED TRIGGERS`, p.summary?.flagged_triggers ? 'amber' : 'idle')}</div>
-      <p class="hub-note">Outage, air-quality, lightning, notice, and satellite-pass readings are logged with source, domain, metric, value, location, observed time, and raw JSON. Live mode reads live connectors only; demo rows are synthetic and never mixed.</p>
+      <p class="hub-note">Outage, air-quality, lightning, notice, and satellite-pass readings are logged with source, domain, metric, value, location, observed time, and raw JSON. Live mode reads live connectors only.</p>
       ${rows.length ? `<div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Observed</th><th>Source / kind</th><th>Location</th><th>Metric / value</th><th>Title</th><th>Domain</th></tr></thead><tbody>${body}</tbody></table></div>` : '<div class="hub-empty-inline">No context observations yet. Use “Collect live” to poll the free feeds.</div>'}
     </article>`;
   }
@@ -2937,7 +3052,7 @@
     </tr>`).join('');
     return `<article class="hub-card hub-span-12">
       <div class="hub-card-head"><div><span class="eyebrow">FREE CONTEXT SOURCE REGISTER / $0 ONLY</span><h2>${esc(rows.length)} sources, ${esc(p.summary?.wired_sources ?? 0)} wired, ${esc(p.summary?.stub_sources ?? 0)} stub</h2></div>${hubChip('NO PAID KEY / NO WAVEFORM', 'acid')}</div>
-      <p class="hub-note">Every live source is free or keyless and polled through the guard. Stubs send no request. Keyed slots (Cloudflare Radar, OpenAQ, Sentinel-5P TROPOMI) stay stubs until a free key is supplied. EPA AirNow uses keyless public hourly files. US NWS marine alerts cover US coastal waters only as a proxy for part of the NGA MSI gap. Demo rows are synthetic only.</p>
+      <p class="hub-note">Every live source is free or keyless and polled through the guard. Stubs send no request. Keyed slots (Cloudflare Radar, OpenAQ, Sentinel-5P TROPOMI) stay stubs until a free key is supplied. EPA AirNow uses keyless public hourly files. US NWS marine alerts cover US coastal waters only as a proxy for part of the NGA MSI gap.</p>
       <div class="hub-scroll"><table class="hub-table p7-table"><thead><tr><th>Source</th><th>Domain</th><th>Status / cost</th><th>Access</th><th>Licence</th><th>Rule</th></tr></thead><tbody>${body}</tbody></table></div>
     </article>`;
   }
@@ -2947,7 +3062,7 @@
     if (!host) return;
     const p = state.part9 && state.part9.mode === state.mode ? state.part9 : null;
     if (!p) {
-      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 9 / DIGITAL HEARTBEATS, LEADING INDICATORS &amp; ENVIRONMENTAL FILTERS</span><h2>${state.part9Error ? 'Part 9 request failed.' : 'Loading Part 9…'}</h2><p>${esc(state.part9Error || 'Reading outage summaries, notices, lightning proxies, satellite passes, air-quality baselines and fused alerts.')}</p>${state.part9Error ? `<button type="button" class="hub-btn" data-part9-retry>Retry</button> <button type="button" class="hub-btn" data-part9-demo>Open Demo</button>` : ''}</article>`;
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 9 / DIGITAL HEARTBEATS, LEADING INDICATORS &amp; ENVIRONMENTAL FILTERS</span><h2>${state.part9Error ? 'Part 9 request failed.' : 'Loading Part 9…'}</h2><p>${esc(state.part9Error || 'Reading outage summaries, notices, lightning proxies, satellite passes, air-quality baselines and fused alerts.')}</p>${state.part9Error ? `<button type="button" class="hub-btn" data-part9-retry>Retry</button>` : ''}</article>`;
       return;
     }
     host.innerHTML = `${part9HeroHtml(p)}${hubGapsHtml(p)}<div class="hub-grid">
@@ -2995,7 +3110,7 @@
     if (!host) return;
     const hub = state.hub && state.hub.mode === state.mode ? state.hub : null;
     if (!hub) {
-      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 3 HUB</span><h2>${state.hubError ? 'Hub request failed.' : 'Loading Part 3 hub…'}</h2><p>${esc(state.hubError || 'Reading verticals, ER clusters, AIS gate, triggers, analyst queue, and ops state.')}</p>${state.hubError ? `<button type="button" class="hub-btn" data-hub-retry>Retry</button> <button type="button" class="hub-btn" data-hub-demo>Open Demo</button>` : ''}</article>`;
+      host.innerHTML = `<article class="hub-card hub-empty"><span class="eyebrow">PART 3 HUB</span><h2>${state.hubError ? 'Hub request failed.' : 'Loading Part 3 hub…'}</h2><p>${esc(state.hubError || 'Reading verticals, ER clusters, AIS gate, triggers, analyst queue, and ops state.')}</p>${state.hubError ? `<button type="button" class="hub-btn" data-hub-retry>Retry</button>` : ''}</article>`;
       return;
     }
     host.innerHTML = `${hubHeroHtml(hub)}${hubGapsHtml(hub)}<div class="hub-grid">
@@ -3079,11 +3194,10 @@
   }
 
   // ---------- method & sources ----------
-  function sourceStatus(source, mode) {
+  function sourceStatus(source) {
     if (source.status === 'reference') return { text: 'Reference', cls: 'reference' };
     const run = source.latest_run;
     if (!run) return { text: 'Wired · not run', cls: 'empty' };
-    if (mode === 'demo' && run.status === 'ok') return { text: 'Demo ok', cls: 'demo' };
     return { text: run.status, cls: run.status };
   }
 
@@ -3093,9 +3207,9 @@
     if (!host || !data) return;
     const pir = data.pir;
     const sourceRows = data.sources.map((source) => {
-      const status = sourceStatus(source, data.mode);
+      const status = sourceStatus(source);
       const run = source.latest_run;
-      const runNote = data.mode === 'live' && run && run.message
+      const runNote = run && run.message
         ? `<br><span style="font-family:var(--mono);font-size:7.5px;color:var(--faint);line-height:1.45;display:block;margin-top:4px">${esc(run.message.slice(0, 130))}</span>`
         : '';
       return `<tr>
@@ -3183,7 +3297,7 @@
             <li><strong>Tectonic seismicity is weak corroboration.</strong> ${esc(pir.seismic_caveat)}</li>
             <li><strong>No interpolation of missing coverage.</strong> Skipped or failed feeds become visible data gaps. Empty feeds are unknowns, not negative findings.</li>
             <li><strong>Static reference is not telemetry.</strong> The AOI and gazetteer are dashed, muted, and never update with events.</li>
-            <li><strong>Demo rows are synthetic.</strong> They are labelled on every screen and in the brief. Never read them as live reporting.</li>
+            <li><strong>Live feeds only.</strong> The console shows stored results from the connected public feeds. Synthetic demo rows are not shown in the UI.</li>
             <li><strong>Licences follow the source.</strong> GDELT is open with attribution. ACLED's free tier is non-commercial research only. adsb.lol archives are ODbL 1.0.</li>
             <li><strong>Public proxies only.</strong> No classified sensors, raw intercepts, or classified weapons tables are used.</li>
           </ul>
@@ -3255,8 +3369,8 @@
       const runs = data.runs || [];
       const rows = runs.length
         ? runs.map((run) => {
-            const cls = data.mode === 'demo' ? 'demo' : run.status;
-            const text = data.mode === 'demo' ? 'demo' : run.status;
+            const cls = run.status;
+            const text = run.status;
             return `<tr><td>${esc(run.source_name)}</td><td><span class="brief-status ${esc(cls)}">${esc(text)}</span></td><td>${esc(run.stored ?? 0)}</td><td>${esc(run.message || '')}</td></tr>`;
           }).join('')
         : '<tr><td>—</td><td><span class="brief-status skipped">not run</span></td><td>0</td><td>No live collection recorded.</td></tr>';
@@ -3282,12 +3396,11 @@
       return;
     }
     if (!current) {
-      host.innerHTML = `<div class="brief-paper"><div class="brief-section-label">Brief unavailable</div><h1>Could not compose the brief.</h1><p>${esc(state.briefError || 'Unknown error')}</p><button class="brief-side-btn secondary" type="button" data-action="back-cop">Back to COP</button></div>`;
+      host.innerHTML = `<div class="brief-paper"><div class="brief-section-label">Brief unavailable</div><h1>Could not compose the brief.</h1><p>${esc(state.briefError || 'Unknown error')}</p><button class="brief-side-btn secondary" type="button" data-action="back-cop">Back to map</button></div>`;
       return;
     }
     const data = state.data;
     const sections = doc.sections.map((section) => briefSectionHtml(section, data)).join('');
-    const demo = doc.mode === 'demo';
     host.innerHTML = `
       <article class="brief-paper">
         <header class="brief-masthead">
@@ -3304,12 +3417,12 @@
       </article>
       <aside class="brief-side">
         <div class="brief-side-card">
-          <span class="eyebrow">${demo ? 'Demo edition' : 'Live edition'}</span>
+          <span class="eyebrow">Live edition</span>
           <h3>Brief controls</h3>
-          <p>${demo ? 'This edition uses synthetic signals. Switch to Live or collect live data to replace it.' : 'Generated from the latest stored live alerts and ingest runs.'}</p>
+          <p>Generated from the latest stored live alerts and ingest runs.</p>
           <a class="brief-side-btn primary" href="/api/brief.md?mode=${esc(doc.mode)}" download>Download Markdown</a>
           <button class="brief-side-btn secondary" id="print-brief-btn" type="button">Print / Save PDF</button>
-          <button class="brief-side-btn secondary" type="button" data-action="back-cop">Back to COP</button>
+          <button class="brief-side-btn secondary" type="button" data-action="back-cop">Back to map</button>
         </div>
         <div class="brief-side-card">
           <span class="eyebrow">Reading rules</span>
@@ -3357,16 +3470,14 @@
     renderStaticReference();
     renderNotice();
     renderPir();
-    renderMetrics();
+    renderSources();
     renderFeeds();
-    renderGaps();
     renderDetail();
-    renderTimeline();
     renderLegend();
     renderLayerPanel();
     updateLayerButton();
     renderMapLayers();
-    renderMethod();
+    if (state.view === 'method') renderMethod();
     if (state.view === 'brief' && state.brief && state.brief.mode === state.mode) renderBrief();
     if (state.view === 'tradecraft' && state.tradecraft && state.tradecraft.mode === state.mode) renderTradecraft();
     if (state.view === 'hub' && state.hub && state.hub.mode === state.mode) renderHub();
@@ -3381,12 +3492,19 @@
   function applyOverview(data, keepSelection = false) {
     state.data = data;
     const alerts = allAlerts();
-    const areaMode = state.detailMode === 'area' && Boolean(getArea(state.selectedAreaId));
-    if (areaMode) {
+    if (!keepSelection || !alerts.some((alert) => alert.id === state.selectedId)) {
       state.selectedId = null;
-    } else if (!keepSelection || !alerts.some((alert) => alert.id === state.selectedId)) {
-      state.selectedId = alerts.length ? alerts[0].id : null;
+    }
+    if (state.selectedId) {
       state.detailMode = 'alert';
+      state.nearby = null;
+    } else if (state.detailMode === 'area' && getArea(state.selectedAreaId)) {
+      state.nearby = null;
+    } else if (state.detailMode === 'nearby' && state.nearby) {
+      // Keep the nearby panel open across a refresh.
+    } else {
+      state.detailMode = 'alert';
+      state.nearby = null;
     }
     if (!state.selectedAreaId || !getArea(state.selectedAreaId)) {
       const selectedAlert = getSelected();
@@ -3410,17 +3528,10 @@
     button.disabled = state.collectRunning;
     button.classList.toggle('is-loading', state.collectRunning);
     const label = $('#collect-label');
-    if (label) label.textContent = state.collectRunning ? 'Collecting…' : (state.mode === 'demo' ? 'Collect live' : 'Run collection');
+    if (label) label.textContent = state.collectRunning ? 'Collecting…' : 'Run collection';
   }
 
   function updateModeUI() {
-    $$('.mode-btn').forEach((button) => {
-      const active = button.dataset.mode === state.mode;
-      button.classList.toggle('is-active', active);
-      button.setAttribute('aria-pressed', active ? 'true' : 'false');
-      button.disabled = state.collectRunning;
-    });
-    rememberMode();
     updateCollectButton();
   }
 
@@ -3455,76 +3566,10 @@
       $('#notice-text').innerHTML = `<b>CONNECTION ERROR</b>${esc(error && error.message ? error.message : 'API unavailable')}`;
       $('#notice-right').textContent = 'Check the backend server';
     }
-    const alertList = $('#alert-list');
+    const alertList = $('#anomaly-list');
     if (alertList) alertList.innerHTML = emptyFeedHtml('Could not load the overview', 'Start the API and reload this page.');
     const detail = $('#detail-content');
     if (detail) detail.innerHTML = emptyDetailHtml();
-  }
-
-  async function setMode(mode) {
-    if (mode === state.mode || state.collectRunning) return;
-    const previous = state.mode;
-    state.mode = mode;
-    clearSelection();
-    state.brief = null;
-    state.briefMode = null;
-    state.briefError = null;
-    state.tradecraft = null;
-    state.tradecraftMode = null;
-    state.tradecraftError = null;
-    state.tcEntityId = null;
-    state.tcClaimId = null;
-    state.hub = null;
-    state.hubMode = null;
-    state.hubError = null;
-    state.hubBusy = false;
-    state.part4 = null;
-    state.part4Mode = null;
-    state.part4Error = null;
-    state.part5 = null;
-    state.part5Mode = null;
-    state.part5Error = null;
-    state.part6 = null;
-    state.part6Mode = null;
-    state.part6Error = null;
-    state.part7 = null;
-    state.part7Mode = null;
-    state.part7Error = null;
-    state.part8 = null;
-    state.part8Mode = null;
-    state.part8Error = null;
-    state.part9 = null;
-    state.part9Mode = null;
-    state.part9Error = null;
-    setLayerPanel(false);
-    closeDetailRail();
-    updateModeUI();
-    try {
-      await loadOverview(false);
-      if (state.view === 'brief') await loadBrief(true);
-      if (state.view === 'tradecraft') await loadTradecraft(true);
-      if (state.view === 'hub') await loadHub(true);
-      if (state.view === 'part4') await loadPart4(true);
-      if (state.view === 'part5') await loadPart5(true);
-      if (state.view === 'part6') await loadPart6(true);
-      if (state.view === 'part7') await loadPart7(true);
-      if (state.view === 'part8') await loadPart8(true);
-      if (state.view === 'part9') await loadPart9(true);
-    } catch (error) {
-      state.mode = previous;
-      clearSelection();
-      updateModeUI();
-      showToast(`Could not switch dataset: ${error.message}`, 'error', 7000);
-      try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
-      if (state.view === 'tradecraft') loadTradecraft(true);
-      if (state.view === 'hub') loadHub(true);
-      if (state.view === 'part4') loadPart4(true);
-      if (state.view === 'part5') loadPart5(true);
-      if (state.view === 'part6') loadPart6(true);
-      if (state.view === 'part7') loadPart7(true);
-      if (state.view === 'part8') loadPart8(true);
-      if (state.view === 'part9') loadPart9(true);
-    }
   }
 
   async function collectLive() {
@@ -3593,7 +3638,7 @@
       state.mode = previousMode;
       clearSelection();
       updateModeUI();
-      showToast(`Live collection failed: ${error.message}. Showing the ${previousMode} dataset.`, 'error', 8500);
+      showToast(`Live collection failed: ${error.message}. Showing the stored live dataset.`, 'error', 8500);
       try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
       if (state.view === 'tradecraft') loadTradecraft(true);
       if (state.view === 'hub') loadHub(true);
@@ -3610,6 +3655,16 @@
     }
   }
 
+  function setMoreMenu(open) {
+    const menu = $('#more-menu');
+    const button = $('#more-btn');
+    if (!menu || !button) return;
+    menu.hidden = !open;
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function closeMoreMenu() { setMoreMenu(false); }
+
   function setView(view) {
     if (!['cop', 'brief', 'tradecraft', 'hub', 'part4', 'part5', 'part6', 'part7', 'part8', 'part9', 'method'].includes(view)) return;
     state.view = view;
@@ -3619,6 +3674,13 @@
       button.classList.toggle('is-active', active);
       if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
     });
+    const moreButton = $('#more-btn');
+    if (moreButton) {
+      const moreActive = ['tradecraft', 'hub', 'part4', 'part5', 'part6', 'part7', 'part8', 'part9'].includes(view);
+      moreButton.classList.toggle('is-active', moreActive);
+      if (moreActive) moreButton.setAttribute('aria-current', 'page'); else moreButton.removeAttribute('aria-current');
+    }
+    setMoreMenu(false);
     if (view !== 'cop') setLayerPanel(false);
     if (view === 'brief') {
       closeDetailRail();
@@ -3685,20 +3747,43 @@
 
   function bindEvents() {
     $$('[data-view]').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
-    $$('.mode-btn').forEach((button) => button.addEventListener('click', () => setMode(button.dataset.mode)));
     $('#collect-btn')?.addEventListener('click', collectLive);
+    $('#more-btn')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const button = $('#more-btn');
+      setMoreMenu(button?.getAttribute('aria-expanded') !== 'true');
+    });
 
-    $('#alert-list')?.addEventListener('click', (event) => {
+    $('#anomaly-list')?.addEventListener('click', (event) => {
       const card = event.target.closest('[data-alert-id]');
       if (card) selectAlert(card.dataset.alertId, true);
     });
-    $('#signal-list')?.addEventListener('click', (event) => {
-      const card = event.target.closest('[data-alert-id]');
-      if (card) selectAlert(card.dataset.alertId, true);
+    $('#anomaly-filters')?.addEventListener('click', (event) => {
+      const chip = event.target.closest('[data-anomaly-filter]');
+      if (!chip) return;
+      state.anomalyFilter = chip.dataset.anomalyFilter;
+      renderFeeds();
+    });
+    $('#source-list')?.addEventListener('change', (event) => {
+      const input = event.target.closest('input[data-source]');
+      if (!input) return;
+      state.sourcesOn[input.dataset.source] = input.checked;
+      const selected = getSelected();
+      if (selected && !alertVisibleBySource(selected)) state.selectedId = null;
+      renderSources();
+      renderFeeds();
+      renderLegend();
+      renderMapLayers();
+      renderDetail();
     });
     $('#detail-content')?.addEventListener('click', (event) => {
       const incident = event.target.closest('[data-alert-id]');
       if (incident) { selectAlert(incident.dataset.alertId, true); return; }
+      const radius = event.target.closest('[data-nearby-radius]');
+      if (radius && state.nearby) {
+        probeNearby(state.nearby.lat, state.nearby.lon, Number(radius.dataset.nearbyRadius));
+        return;
+      }
       const action = event.target.closest('[data-action]');
       if (!action) return;
       if (action.dataset.action === 'close-detail') closeDetailRail();
@@ -3722,8 +3807,6 @@
     $('#tradecraft-inner')?.addEventListener('click', (event) => {
       const retry = event.target.closest('[data-tc-retry]');
       if (retry) { loadTradecraft(true); return; }
-      const demo = event.target.closest('[data-tc-demo]');
-      if (demo) { setMode('demo'); return; }
       const reset = event.target.closest('[data-tc-reset]');
       if (reset) { state.tcEntityId = null; state.tcClaimId = null; renderTradecraft(); return; }
       const claim = event.target.closest('[data-tc-claim]');
@@ -3740,8 +3823,6 @@
     $('#hub-inner')?.addEventListener('click', (event) => {
       const retry = event.target.closest('[data-hub-retry]');
       if (retry) { loadHub(true); return; }
-      const demo = event.target.closest('[data-hub-demo]');
-      if (demo) { setMode('demo'); return; }
       const runEr = event.target.closest('[data-hub-run-er]');
       if (runEr) { runHubEr(); return; }
       const feedback = event.target.closest('[data-hub-feedback]');
@@ -3751,43 +3832,31 @@
     $('#part4-inner')?.addEventListener('click', (event) => {
       const retry = event.target.closest('[data-part4-retry]');
       if (retry) { loadPart4(true); return; }
-      const demo = event.target.closest('[data-part4-demo]');
-      if (demo) setMode('demo');
     });
 
     $('#part5-inner')?.addEventListener('click', (event) => {
       const retry = event.target.closest('[data-part5-retry]');
       if (retry) { loadPart5(true); return; }
-      const demo = event.target.closest('[data-part5-demo]');
-      if (demo) setMode('demo');
     });
 
     $('#part6-inner')?.addEventListener('click', (event) => {
       const retry = event.target.closest('[data-part6-retry]');
       if (retry) { loadPart6(true); return; }
-      const demo = event.target.closest('[data-part6-demo]');
-      if (demo) setMode('demo');
     });
 
     $('#part7-inner')?.addEventListener('click', (event) => {
       const retry = event.target.closest('[data-part7-retry]');
       if (retry) { loadPart7(true); return; }
-      const demo = event.target.closest('[data-part7-demo]');
-      if (demo) setMode('demo');
     });
 
     $('#part8-inner')?.addEventListener('click', (event) => {
       const retry = event.target.closest('[data-part8-retry]');
       if (retry) { loadPart8(true); return; }
-      const demo = event.target.closest('[data-part8-demo]');
-      if (demo) setMode('demo');
     });
 
     $('#part9-inner')?.addEventListener('click', (event) => {
       const retry = event.target.closest('[data-part9-retry]');
       if (retry) { loadPart9(true); return; }
-      const demo = event.target.closest('[data-part9-demo]');
-      if (demo) setMode('demo');
     });
 
     $('#layers-btn')?.addEventListener('click', () => setLayerPanel(!state.layerPanelOpen));
@@ -3802,13 +3871,16 @@
       renderMapLayers();
     });
     document.addEventListener('click', (event) => {
-      if (!state.layerPanelOpen) return;
-      const panel = $('#layer-panel');
-      const button = $('#layers-btn');
-      if (panel && !panel.contains(event.target) && button && !button.contains(event.target)) setLayerPanel(false);
+      if (state.layerPanelOpen) {
+        const panel = $('#layer-panel');
+        const button = $('#layers-btn');
+        if (panel && !panel.contains(event.target) && button && !button.contains(event.target)) setLayerPanel(false);
+      }
+      const wrap = event.target.closest && event.target.closest('.nav-more');
+      if (!wrap) closeMoreMenu();
     });
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') { setLayerPanel(false); closeDetailRail(); }
+      if (event.key === 'Escape') { setLayerPanel(false); closeDetailRail(); closeMoreMenu(); }
     });
 
     $('#recenter-btn')?.addEventListener('click', fitAoi);
@@ -3831,7 +3903,6 @@
   }
 
   async function bootstrap() {
-    state.mode = pickInitialMode();
     updateModeUI();
     initMap();
     bindEvents();

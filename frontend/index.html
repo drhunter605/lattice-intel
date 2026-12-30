@@ -33,24 +33,25 @@
       </button>
 
       <nav class="topnav" aria-label="Primary">
-        <button class="nav-item is-active" type="button" data-view="cop">Common operating picture</button>
+        <button class="nav-item is-active" type="button" data-view="cop">Map</button>
         <button class="nav-item" type="button" data-view="brief">Daily brief</button>
-        <button class="nav-item" type="button" data-view="tradecraft">Tradecraft</button>
-        <button class="nav-item" type="button" data-view="hub">Hub</button>
-        <button class="nav-item" type="button" data-view="part4">Part 4</button>
-        <button class="nav-item" type="button" data-view="part5">Part 5</button>
-        <button class="nav-item" type="button" data-view="part6">Part 6</button>
-        <button class="nav-item" type="button" data-view="part7">Part 7</button>
-        <button class="nav-item" type="button" data-view="part8">Part 8</button>
-        <button class="nav-item" type="button" data-view="part9">Part 9</button>
         <button class="nav-item" type="button" data-view="method">Method &amp; sources</button>
+        <div class="nav-more">
+          <button class="nav-item" id="more-btn" type="button" aria-expanded="false" aria-controls="more-menu">More</button>
+          <div class="more-menu" id="more-menu" hidden>
+            <button class="more-item" type="button" data-view="tradecraft">Tradecraft</button>
+            <button class="more-item" type="button" data-view="hub">Hub</button>
+            <button class="more-item" type="button" data-view="part4">Part 4</button>
+            <button class="more-item" type="button" data-view="part5">Part 5</button>
+            <button class="more-item" type="button" data-view="part6">Part 6</button>
+            <button class="more-item" type="button" data-view="part7">Part 7</button>
+            <button class="more-item" type="button" data-view="part8">Part 8</button>
+            <button class="more-item" type="button" data-view="part9">Part 9</button>
+          </div>
+        </div>
       </nav>
 
       <div class="topbar-actions">
-        <div class="mode-switch" role="group" aria-label="Dataset mode">
-          <button class="mode-btn is-active" type="button" data-mode="demo" title="Synthetic demo dataset">Demo</button>
-          <button class="mode-btn" type="button" data-mode="live" title="Stored results from live public feeds">Live</button>
-        </div>
         <div class="clock" title="Coordinated Universal Time">
           <span class="clock-label">UTC</span>
           <span id="clock">--:--:--</span>
@@ -60,12 +61,12 @@
           <span class="collect-icon" aria-hidden="true">
             <svg viewBox="0 0 16 16" fill="none"><path d="M13.2 5.2A5.7 5.7 0 1 0 13.6 9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M13.4 1.8v3.6H9.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </span>
-          <span id="collect-label">Collect live</span>
+          <span id="collect-label">Run collection</span>
         </button>
       </div>
     </header>
 
-    <div class="notice-strip is-demo" id="notice-strip" role="status" aria-live="polite">
+    <div class="notice-strip is-live" id="notice-strip" role="status" aria-live="polite">
       <div class="notice-left">
         <span class="notice-marker" aria-hidden="true"></span>
         <span id="notice-text">Loading dataset…</span>
@@ -74,27 +75,31 @@
     </div>
 
     <main class="workspace" id="workspace">
-      <!-- Common operating picture -->
-      <section class="view cop-view is-active" id="view-cop" aria-label="Common operating picture">
-        <aside class="rail rail-left" id="left-rail" aria-label="PIR and signals">
+      <!-- Map and anomalies -->
+      <section class="view cop-view is-active" id="view-cop" aria-label="Map and anomalies">
+        <aside class="rail rail-left" id="left-rail" aria-label="Data sources and anomalies">
           <div class="rail-scroll">
             <section class="pir-card" id="pir-card" aria-label="Priority intelligence requirement"></section>
-            <section class="metrics-grid" id="metrics-grid" aria-label="Current snapshot"></section>
-            <section class="feed-block" aria-label="Corroborated alerts">
+            <section class="feed-block source-block" aria-label="Data sources">
               <div class="block-head">
-                <h2>Corroborated alerts</h2>
-                <span class="count-badge coral" id="multi-count">0</span>
+                <h2>Data sources</h2>
+                <span class="count-badge" id="source-count">0/0 on</span>
               </div>
-              <div class="card-stack" id="alert-list"></div>
+              <div class="source-list" id="source-list"></div>
+              <div class="source-ref" id="source-ref"></div>
             </section>
-            <section class="feed-block" aria-label="Unconfirmed signals">
+            <section class="feed-block" aria-label="Anomalies">
               <div class="block-head">
-                <h2>Unconfirmed signals</h2>
-                <span class="count-badge" id="signal-count">0</span>
+                <h2>Anomalies</h2>
+                <span class="count-badge coral" id="anomaly-count">0</span>
               </div>
-              <div class="card-stack" id="signal-list"></div>
+              <div class="anomaly-filters" id="anomaly-filters" role="group" aria-label="Filter anomalies">
+                <button class="filter-chip is-active" type="button" data-anomaly-filter="all">All</button>
+                <button class="filter-chip" type="button" data-anomaly-filter="multi">Corroborated</button>
+                <button class="filter-chip" type="button" data-anomaly-filter="unconfirmed">Unconfirmed</button>
+              </div>
+              <div class="card-stack compact" id="anomaly-list"></div>
             </section>
-            <section class="gap-card" id="left-gaps" aria-label="Collection gaps"></section>
           </div>
         </aside>
 
@@ -122,24 +127,13 @@
 
           <aside class="layer-panel" id="layer-panel" hidden aria-label="Map layers"></aside>
 
+          <div class="map-hint" id="map-hint">Click an anomaly to locate it. Click the map to see anomalies close by.</div>
           <div class="map-legend" id="map-legend">
             <div class="legend-items" id="legend-items"></div>
             <div class="map-nonspatial" id="map-nonspatial"></div>
           </div>
 
           <div class="map-attribution">Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics</div>
-
-          <div class="timeline-card" id="timeline-card" aria-label="Raw signal volume over 24 hours">
-            <div class="timeline-meta">
-              <span class="eyebrow">RAW SIGNAL ACTIVITY</span>
-              <strong>Last 24 h</strong>
-              <span class="micro" id="timeline-summary"></span>
-            </div>
-            <div class="timeline-plot">
-              <div class="timeline-bars" id="timeline-bars"></div>
-              <div class="timeline-axis"><span>−24 h</span><span>−12 h</span><span>now</span></div>
-            </div>
-          </div>
         </section>
 
         <aside class="rail rail-right" id="right-rail" aria-label="Alert detail">
