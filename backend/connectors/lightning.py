@@ -17,7 +17,7 @@ import httpx
 from ..http_guard import HttpClient
 from ..normalize import to_iso, utcnow
 from ..part9_config import MONITORED_LOCATIONS
-from .base import ConnectorResult
+from .base import ConnectorResult, guard_pause_reason
 
 UTC = timezone.utc
 LIGHTNING_ENDPOINT = "https://api.open-meteo.com/v1/forecast"
@@ -115,6 +115,11 @@ def fetch_open_meteo_lightning(client: HttpClient, now: datetime | None = None) 
             message=f"Open-Meteo lightning request failed: {type(exc).__name__}: {exc}",
         )
     if response.status_code >= 400:
+        pause = guard_pause_reason(response) if response.status_code == 503 else ""
+        if pause:
+            return ConnectorResult(
+                status="error", message=f"Open-Meteo lightning {pause}."
+            )
         detail = " ".join(response.text.split())[:160]
         return ConnectorResult(
             status="error",

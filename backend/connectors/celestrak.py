@@ -17,7 +17,7 @@ import httpx
 from ..http_guard import HttpClient
 from ..normalize import to_iso, utcnow
 from ..part9_config import MONITORED_LOCATIONS, ORBIT_CACHE_SECONDS, SATELLITES
-from .base import ConnectorResult
+from .base import ConnectorResult, describe_guard_failure
 
 UTC = timezone.utc
 CELESTRAK_ENDPOINT = "https://celestrak.org/NORAD/elements/gp.php"
@@ -252,7 +252,8 @@ def fetch_celestrak_passes(client: HttpClient, now: datetime | None = None) -> C
     observations: list[dict[str, Any]] = []
     fetched = 0
     errors: list[str] = []
-    for satellite in SATELLITES:
+    satellites = list(SATELLITES)
+    for index, satellite in enumerate(satellites):
         params = {"CATNR": str(satellite["norad_id"]), "FORMAT": "json"}
         try:
             response = client.fetch_with_guard(
@@ -262,7 +263,13 @@ def fetch_celestrak_passes(client: HttpClient, now: datetime | None = None) -> C
             errors.append(f"{satellite['id']}: {type(exc).__name__}")
             continue
         if response.status_code >= 400:
-            errors.append(f"{satellite['id']}: HTTP {response.status_code}")
+            label, stop = describe_guard_failure(str(satellite['id']), response)
+            errors.append(label)
+            if stop:
+                remaining = len(satellites) - index - 1
+                if remaining:
+                    errors.append(f"{remaining} remaining satellite(s) skipped")
+                break
             continue
         try:
             payload = response.json()
@@ -276,7 +283,7 @@ def fetch_celestrak_passes(client: HttpClient, now: datetime | None = None) -> C
         fetched += 1
         observations.extend(normalize_celestrak_gp(rows[0], now))
     if fetched == 0:
-        detail = "; ".join(errors)[:200] if errors else "no satellite responses"
+        detail = "; ".join(errors)[:260] if errors else "no satellite responses"
         return ConnectorResult(
             status="error",
             message=f"CelesTrak GP returned no usable orbital elements ({detail}).",

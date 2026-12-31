@@ -14,7 +14,7 @@ from ..config import PIR
 from ..http_guard import HttpClient
 from ..normalize import utcnow
 from ..part8_config import RADAR_STATIONS
-from .base import ConnectorResult
+from .base import ConnectorResult, describe_guard_failure
 from .flights import make_flight_event
 
 UTC = timezone.utc
@@ -142,7 +142,8 @@ def fetch_opensky_flights(client: HttpClient, now: datetime | None = None) -> Co
     scanned = 0
     ok_zones = 0
     failures: list[str] = []
-    for zone in opensky_zones():
+    zones = opensky_zones()
+    for index, zone in enumerate(zones):
         params = {
             "lamin": round(float(zone["lamin"]), 4),
             "lomin": round(float(zone["lomin"]), 4),
@@ -155,7 +156,13 @@ def fetch_opensky_flights(client: HttpClient, now: datetime | None = None) -> Co
             failures.append(f"{zone['id']}: {type(exc).__name__}: {str(exc)[:100]}")
             continue
         if response.status_code >= 400:
-            failures.append(f"{zone['id']}: HTTP {response.status_code}")
+            label, stop = describe_guard_failure(str(zone['id']), response)
+            failures.append(label)
+            if stop:
+                remaining = len(zones) - index - 1
+                if remaining:
+                    failures.append(f"{remaining} remaining zone(s) skipped")
+                break
             continue
         try:
             payload = response.json()
@@ -171,7 +178,7 @@ def fetch_opensky_flights(client: HttpClient, now: datetime | None = None) -> Co
             seen.add(event.external_id)
             events.append(event)
     if ok_zones == 0:
-        detail = "; ".join(failures)[:200] if failures else "no zone responses"
+        detail = "; ".join(failures)[:260] if failures else "no zone responses"
         return ConnectorResult(
             status="error",
             message=f"OpenSky returned no usable state vectors ({detail}).",

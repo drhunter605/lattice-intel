@@ -319,6 +319,27 @@ def test_long_retry_after_is_capped_and_opens_circuit_without_sleeping(isolated_
     health = db.get_ingest_health("eia_v2")
     assert health["status"] == "circuit_open"
     assert "wait cap" in (health["last_error"] or "")
+    open_until = datetime.fromisoformat(
+        str(health["circuit_open_until"]).replace("Z", "+00:00")
+    )
+    assert open_until == clock.now() + timedelta(seconds=3600)
+
+
+def test_429_without_retry_after_waits_at_least_five_seconds(isolated_db):
+    clock = Clock()
+    delays: list[float] = []
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(429, text="limit")
+        return httpx.Response(200, text="ok")
+
+    client = make_client(handler, clock, sleep_fn=delays.append)
+    response = client.fetch_with_guard("eia_v2", "https://example.test/eia", {"x": 5}, 1800)
+    assert response.status_code == 200
+    assert delays == [5.0]
 
 
 def test_exponential_backoff_jitter_opens_circuit_and_recovers_after_cooldown(isolated_db):

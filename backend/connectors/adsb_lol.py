@@ -13,7 +13,7 @@ from typing import Any
 from ..http_guard import HttpClient
 from ..normalize import utcnow
 from .adsbfi import adsbfi_zones, normalize_adsbfi_payload
-from .base import ConnectorResult
+from .base import ConnectorResult, describe_guard_failure
 
 ADSB_LOL_URL = "https://adsb.lol/"
 ADSB_LOL_ENDPOINT = "https://api.adsb.lol/v2/lat/{lat:.4f}/lon/{lon:.4f}/dist/{dist}"
@@ -44,7 +44,8 @@ def fetch_adsb_lol_flights(client: HttpClient, now: datetime | None = None) -> C
     scanned = 0
     ok_zones = 0
     failures: list[str] = []
-    for zone in adsbfi_zones():
+    zones = adsbfi_zones()
+    for index, zone in enumerate(zones):
         endpoint = ADSB_LOL_ENDPOINT.format(
             lat=float(zone["lat"]), lon=float(zone["lon"]), dist=int(zone["dist"])
         )
@@ -54,7 +55,13 @@ def fetch_adsb_lol_flights(client: HttpClient, now: datetime | None = None) -> C
             failures.append(f"{zone['id']}: {type(exc).__name__}: {str(exc)[:100]}")
             continue
         if response.status_code >= 400:
-            failures.append(f"{zone['id']}: HTTP {response.status_code}")
+            label, stop = describe_guard_failure(str(zone['id']), response)
+            failures.append(label)
+            if stop:
+                remaining = len(zones) - index - 1
+                if remaining:
+                    failures.append(f"{remaining} remaining zone(s) skipped")
+                break
             continue
         try:
             payload = response.json()
@@ -70,7 +77,7 @@ def fetch_adsb_lol_flights(client: HttpClient, now: datetime | None = None) -> C
             seen.add(event.external_id)
             events.append(event)
     if ok_zones == 0:
-        detail = "; ".join(failures)[:200] if failures else "no zone responses"
+        detail = "; ".join(failures)[:260] if failures else "no zone responses"
         return ConnectorResult(
             status="error",
             message=f"adsb.lol returned no usable aircraft lists ({detail}).",

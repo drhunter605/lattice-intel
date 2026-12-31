@@ -10,7 +10,7 @@ from ..config import GDELT_QUERY, PIR
 from ..http_guard import HttpClient
 from ..models import NormalizedEvent
 from ..normalize import utcnow
-from .base import ConnectorResult
+from .base import ConnectorResult, guard_pause_reason
 
 UTC = timezone.utc
 GDELT_ENDPOINT = "https://api.gdeltproject.org/api/v2/doc/doc"
@@ -99,6 +99,9 @@ def fetch_gdelt(client: HttpClient, now: datetime | None = None) -> ConnectorRes
             ),
         )
     if response.status_code >= 400:
+        pause = guard_pause_reason(response) if response.status_code == 503 else ""
+        if pause:
+            return ConnectorResult(status="error", message=f"GDELT {pause}.")
         return ConnectorResult(
             status="error",
             message=f"GDELT returned HTTP {response.status_code}: {' '.join(response.text.split())[:180]}",

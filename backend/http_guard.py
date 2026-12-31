@@ -55,6 +55,12 @@ UTC = timezone.utc
 # of many minutes (for example a shared IP at its hourly cap); fail that feed
 # and let the breaker pause it instead of holding the collection open.
 MAX_RETRY_WAIT_SECONDS = float(os.getenv("LATTICE_MAX_RETRY_WAIT_SECONDS", "30"))
+# When a provider asks for a long wait (for example a daily quota reset), keep
+# the circuit open for that wait instead of polling again after 30 minutes.
+MAX_CIRCUIT_WAIT_SECONDS = float(os.getenv("LATTICE_MAX_CIRCUIT_WAIT_SECONDS", "86400"))
+# A 429 with no Retry-After waits at least this long. GDELT asks for one
+# request every 5 seconds.
+MIN_429_RETRY_SECONDS = float(os.getenv("LATTICE_MIN_429_RETRY_SECONDS", "5"))
 
 
 class RateLimitConfigError(RuntimeError):
@@ -661,6 +667,8 @@ class HttpClient:
                         delay = retry_base * (2 ** (attempts - 1)) + self._jitter(
                             retry_base
                         )
+                        if status_code == 429:
+                            delay = max(delay, MIN_429_RETRY_SECONDS)
                     last_retry_after = retry_after
                     retry_delays.append(round(delay, 6))
                     self._sleep(delay)
@@ -668,8 +676,12 @@ class HttpClient:
                     continue
 
                 # Retries exhausted (or the provider asked to wait too long):
-                # trip one breaker for this provider.
-                circuit_until = now + timedelta(seconds=cooldown_seconds)
+                # trip one breaker for this provider. A long Retry-After holds
+                # the circuit for the requested wait, up to the cap.
+                cooldown = float(cooldown_seconds)
+                if wait_too_long and retry_after is not None:
+                    cooldown = max(cooldown, min(retry_after, MAX_CIRCUIT_WAIT_SECONDS))
+                circuit_until = now + timedelta(seconds=cooldown)
                 api_usage_set_circuit(canonical, circuit_until, window_start)
                 detail_text = content.decode("utf-8", errors="replace").strip()[:240]
                 error_message = (
@@ -679,7 +691,8 @@ class HttpClient:
                 if wait_too_long:
                     error_message += (
                         f" Retry-After {int(retry_after)}s is over the "
-                        f"{int(MAX_RETRY_WAIT_SECONDS)}s wait cap."
+                        f"{int(MAX_RETRY_WAIT_SECONDS)}s wait cap; circuit held "
+                        f"for {int(cooldown)}s."
                     )
                 if detail_text:
                     error_message += f" {detail_text}"
