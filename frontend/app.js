@@ -4493,7 +4493,12 @@
       state.mode = previousMode;
       clearSelection();
       updateModeUI();
-      showToast(`Live collection failed: ${error.message}. Showing the stored live dataset.`, 'error', 8500);
+      const failure = String(error && error.message ? error.message : error);
+      if (failure.startsWith('409')) {
+        showToast('A collection is already running. Wait for it to finish, then refresh the page.', 'info', 8500);
+      } else {
+        showToast(`Live collection failed: ${failure}. Showing the stored live dataset.`, 'error', 8500);
+      }
       try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
       if (state.view === 'tradecraft') loadTradecraft(true);
       if (state.view === 'hub') loadHub(true);

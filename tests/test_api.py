@@ -379,3 +379,15 @@ def test_snapshot_api_capture_metadata_and_validation(client):
     live = client.get("/api/tradecraft?mode=live").json()
     assert any(item["snapshot_hash"] == snapshot_hash for item in live["snapshots"])
     assert all("content" not in item for item in live["snapshots"])
+
+
+def test_ingest_rejects_overlapping_run(client, isolated_db):
+    import backend.main as main_module
+
+    assert main_module._ingest_lock.acquire(blocking=False)
+    try:
+        response = client.post("/api/ingest")
+    finally:
+        main_module._ingest_lock.release()
+    assert response.status_code == 409
+    assert "already running" in response.json()["detail"]

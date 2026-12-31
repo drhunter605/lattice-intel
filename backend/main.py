@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from contextlib import asynccontextmanager
 
 import httpx
@@ -166,11 +167,25 @@ def events(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
     }
 
 
+_ingest_lock = threading.Lock()
+
+
 @app.post("/api/ingest")
 def ingest() -> dict:
     """Run live collection synchronously; returns the connector summary."""
-    summary = run_live_ingest()
-    return {"ok": True, "summary": summary, "overview": get_overview("live")}
+    if not _ingest_lock.acquire(blocking=False):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "A live collection is already running. "
+                "Wait for it to finish, then refresh."
+            ),
+        )
+    try:
+        summary = run_live_ingest()
+        return {"ok": True, "summary": summary, "overview": get_overview("live")}
+    finally:
+        _ingest_lock.release()
 
 
 @app.get("/api/brief")
