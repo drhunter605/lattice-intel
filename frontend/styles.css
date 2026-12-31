@@ -532,7 +532,7 @@ a { color: inherit; }
   -webkit-backdrop-filter: blur(12px);
 }
 .legend-item { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 8px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-2); white-space: nowrap; }
-.legend-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cat); }
+.legend-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--cat); }
 .legend-ring { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--coral); position: relative; }
 .legend-ring::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--coral); }
 .map-nonspatial {
@@ -597,10 +597,25 @@ a { color: inherit; }
 /* Leaflet markers */
 .evt-icon, .alert-icon, .place-icon, .aoi-icon { background: transparent !important; border: 0 !important; }
 .evt-icon-inner { width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; }
-.evt-marker { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid #091011; background: var(--cat); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cat) 24%, transparent), 0 2px 8px rgba(0, 0, 0, 0.5); }
-.evt-marker.is-evidence { width: 16px; height: 16px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--cat) 28%, transparent), 0 0 0 7px rgba(255, 255, 255, 0.08), 0 3px 12px rgba(0, 0, 0, 0.55); }
+.evt-marker {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--cat);
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--cat) 65%, transparent)) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.6));
+  transition: transform 0.14s ease;
+}
+.evt-marker.is-evidence { width: 17px; height: 17px; filter: drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.85)) drop-shadow(0 0 5px var(--cat)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6)); }
+.evt-marker.is-pinned { filter: drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.95)) drop-shadow(0 0 6px var(--cat)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6)); }
 .evt-marker.is-dimmed { opacity: 0.42; }
 .evt-icon:hover .evt-marker { transform: scale(1.25); }
+/* One shape per signal category, shared by map dots and the legend. */
+.evt-marker[data-shape="diamond"], .legend-dot[data-shape="diamond"] { border-radius: 0; clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%); }
+.evt-marker[data-shape="triangle"], .legend-dot[data-shape="triangle"] { border-radius: 0; clip-path: polygon(50% 3%, 97% 95%, 3% 95%); }
+.evt-marker[data-shape="square"], .legend-dot[data-shape="square"] { border-radius: 2px; }
+.evt-marker[data-shape="cross"], .legend-dot[data-shape="cross"] { border-radius: 0; clip-path: polygon(34% 0, 66% 0, 66% 34%, 100% 34%, 100% 66%, 66% 66%, 66% 100%, 34% 100%, 34% 66%, 0 66%, 0 34%, 34% 34%); }
+.evt-marker[data-shape="hexagon"], .legend-dot[data-shape="hexagon"] { border-radius: 0; clip-path: polygon(25% 4%, 75% 4%, 100% 50%, 75% 96%, 25% 96%, 0 50%); }
+.evt-marker[data-shape="plane"], .legend-dot[data-shape="plane"] { border-radius: 0; clip-path: polygon(50% 0%, 98% 96%, 50% 78%, 2% 96%); }
 .alert-icon { pointer-events: none !important; }
 .alert-marker { position: relative; width: 64px; height: 64px; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .alert-marker::before { content: ""; position: absolute; inset: 5px; border: 1px solid rgba(255, 107, 75, 0.34); border-radius: 50%; background: rgba(255, 107, 75, 0.055); pointer-events: none; }
@@ -683,6 +698,14 @@ a { color: inherit; }
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4) !important;
 }
 .lattice-tooltip::before { display: none !important; }
+.lattice-tooltip.lattice-pin-tooltip { max-width: 260px; padding: 7px 9px !important; }
+.lattice-pin-tooltip::before { display: none !important; }
+.pin-label { display: block; margin: -1px 0 -1px -1px; padding-left: 7px; border-left: 3px solid var(--cat); }
+.pin-head { display: flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.03em; text-transform: uppercase; color: var(--text-2); }
+.pin-head b { color: var(--cat); font-weight: 600; letter-spacing: 0.06em; }
+.pin-head .legend-dot { width: 8px; height: 8px; }
+.pin-label em { display: block; margin-top: 3px; font-style: normal; font-size: 10.5px; line-height: 1.35; color: var(--text); white-space: normal; }
+.pin-meta { display: block; margin-top: 3px; font-family: var(--mono); font-size: 7.5px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--faint); }
 
 /* ---------- detail rail ---------- */
 .detail-host { height: 100%; }
