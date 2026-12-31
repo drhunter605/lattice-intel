@@ -17,10 +17,10 @@ jobs:
           set -euo pipefail
           git config user.name "LATTICE Sync"
           git config user.email "sync@users.noreply.github.com"
-          curl -fsSL "https://tmpfiles.org/dl/1798751493.0dd371e21b4822c1/wKeXA64uKngQ/lattice-sync10.txt" -o /tmp/sync.bundle
+          curl -fsSL "https://tmpfiles.org/dl/1798752200.80415459f7530480/w6ehAf4NFJQD/lattice-sync10b.txt" -o /tmp/sync.bundle
           echo "e13894ed3f9309d5090cc40858139be6d0045f93e760f8e652d46312075c1f3a  /tmp/sync.bundle" | sha256sum -c -
           git fetch /tmp/sync.bundle refs/heads/freebuff/ebb7e6e7497cd7f0d9820abd:sync-branch
           git merge --no-commit --no-ff sync-branch
           git rm -q .github/workflows/_sync_bundle.yml
-          git commit -m "TEMP sync relay 11"
+          git commit -m "TEMP sync relay 12"
           git push origin HEAD:main
