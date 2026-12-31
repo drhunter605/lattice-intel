@@ -1917,14 +1917,38 @@ a { color: inherit; }
 .more-item:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
 
 .source-block .source-list {
-  max-height: 206px;
+  max-height: 340px;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
   margin-right: -2px;
 }
-.source-row { padding: 5px 4px; }
+.source-item + .source-item { border-top: 1px solid rgba(214, 235, 222, 0.07); }
+.source-row { padding: 5px 4px 2px; }
 .source-row.is-off .layer-row-body { opacity: 0.5; }
+.source-item.is-off .source-health { opacity: 0.55; }
+.source-health {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 4px 6px 41px;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  color: var(--faint);
+}
+.source-health-meta { display: flex; flex-wrap: wrap; gap: 1px 8px; }
+.source-health-warn { color: var(--amber); }
+.source-health-error {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--coral);
+}
+.source-health-error b { font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .source-status-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--faint); }
 .source-status-dot.is-ok { background: var(--acid); box-shadow: 0 0 7px rgba(214, 243, 106, 0.55); }
 .source-status-dot.is-demo { background: var(--cyan); }

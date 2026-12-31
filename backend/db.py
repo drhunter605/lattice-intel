@@ -1219,6 +1219,43 @@ def latest_runs(dataset: str) -> list[dict[str, Any]]:
     return runs
 
 
+def run_health_by_source(dataset: str) -> dict[str, dict[str, dict[str, Any]]]:
+    """Return the latest successful and failed ingest run for each source."""
+    with closing(_connect()) as conn:
+        success_rows = conn.execute(
+            """
+            SELECT r.id, r.source, r.status, r.finished_at, r.message
+            FROM ingest_runs r
+            JOIN (
+                SELECT source, MAX(id) AS max_id
+                FROM ingest_runs
+                WHERE dataset = ? AND status IN ('ok', 'empty')
+                GROUP BY source
+            ) latest ON latest.max_id = r.id
+            """,
+            (dataset,),
+        ).fetchall()
+        failure_rows = conn.execute(
+            """
+            SELECT r.id, r.source, r.status, r.finished_at, r.message
+            FROM ingest_runs r
+            JOIN (
+                SELECT source, MAX(id) AS max_id
+                FROM ingest_runs
+                WHERE dataset = ? AND status NOT IN ('ok', 'empty')
+                GROUP BY source
+            ) latest ON latest.max_id = r.id
+            """,
+            (dataset,),
+        ).fetchall()
+    stats: dict[str, dict[str, dict[str, Any]]] = {}
+    for row in success_rows:
+        stats.setdefault(row["source"], {})["last_success"] = dict(row)
+    for row in failure_rows:
+        stats.setdefault(row["source"], {})["last_failure"] = dict(row)
+    return stats
+
+
 def set_meta(key: str, value: str) -> None:
     with closing(_connect()) as conn:
         conn.execute(

@@ -327,11 +327,52 @@
   function sourceStatusInfo(source, counts) {
     if (source.status !== 'wired') return { cls: 'reference', label: 'Reference' };
     const run = source.latest_run;
+    const health = source.health || {};
     const count = counts[source.id] || 0;
     if (!run) return { cls: 'empty', label: 'Not run' };
-    if (run.status === 'ok') return { cls: 'ok', label: count > 0 ? 'Live' : 'Live · no events in 24 h' };
-    if (run.status === 'empty') return { cls: 'warn', label: 'Empty' };
+    if (run.status === 'ok') {
+      if (health.stale) return { cls: 'warn', label: 'Stale' };
+      return { cls: 'ok', label: count > 0 ? 'Live' : 'Live · no events in 24 h' };
+    }
+    if (run.status === 'empty') {
+      return { cls: 'warn', label: health.stale ? 'Stale · empty' : 'Empty' };
+    }
     return { cls: 'error', label: run.status === 'skipped' ? 'Skipped' : 'Error' };
+  }
+
+  function sourceRunFailed(run) {
+    return Boolean(run && run.status && run.status !== 'ok' && run.status !== 'empty');
+  }
+
+  function sourceRunMessage(source) {
+    const run = source.latest_run || {};
+    const health = source.health || {};
+    if (sourceRunFailed(run)) {
+      return health.failure_reason || 'No failure reason recorded.';
+    }
+    return run.message || '';
+  }
+
+  function sourceHealthHtml(source) {
+    const health = source.health || {};
+    const run = source.latest_run || {};
+    const successStatus = run.status === 'ok' || run.status === 'empty';
+    const lastSuccessAt = health.last_success_at || (successStatus ? run.finished_at : null);
+    const lastSuccess = lastSuccessAt ? fmtDayTime(lastSuccessAt) : 'never';
+    const dataAge = health.data_age_seconds != null ? humanizeAge(health.data_age_seconds) : 'unknown';
+    const parts = [
+      `<div class="source-health-meta"><span>Last success ${esc(lastSuccess)}</span><span>Data age ${esc(dataAge)}</span></div>`,
+    ];
+    if (health.stale) {
+      parts.push(`<div class="source-health-warn">Stale warning: ${esc(health.stale_reason || 'No recent successful poll.')}</div>`);
+    }
+    const failed = sourceRunFailed(run);
+    const reason = sourceRunMessage(source);
+    if (failed && reason) {
+      const tag = run.status === 'skipped' ? 'Skipped' : 'Failure';
+      parts.push(`<div class="source-health-error" title="${esc(reason)}"><b>${tag}</b> ${esc(reason)}</div>`);
+    }
+    return `<div class="source-health">${parts.join('')}</div>`;
   }
 
   // ---------- data access ----------
@@ -862,15 +903,18 @@
       const status = sourceStatusInfo(source, counts);
       const count = counts[source.id] || 0;
       const checked = sourceOn(source.id);
-      const run = source.latest_run;
-      const note = run && run.message ? ` title="${esc(run.message)}"` : ` title="${esc(source.role || source.name)}"`;
-      return `<label class="layer-row source-row ${checked ? '' : 'is-off'}"${note}>
-        <input type="checkbox" data-source="${esc(source.id)}" ${checked ? 'checked' : ''}>
-        <span class="checkbox-ui"></span>
-        <span class="source-status-dot is-${status.cls}"></span>
-        <span class="layer-row-body"><span class="layer-row-name">${esc(source.name)}</span><span class="layer-row-sub">${esc(status.label)}</span></span>
-        <span class="layer-count">${count}</span>
-      </label>`;
+      const noteText = sourceRunMessage(source);
+      const note = noteText ? ` title="${esc(noteText)}"` : ` title="${esc(source.role || source.name)}"`;
+      return `<div class="source-item ${checked ? '' : 'is-off'}">
+        <label class="layer-row source-row ${checked ? '' : 'is-off'}"${note}>
+          <input type="checkbox" data-source="${esc(source.id)}" ${checked ? 'checked' : ''}>
+          <span class="checkbox-ui"></span>
+          <span class="source-status-dot is-${status.cls}"></span>
+          <span class="layer-row-body"><span class="layer-row-name">${esc(source.name)}</span><span class="layer-row-sub">${esc(status.label)}</span></span>
+          <span class="layer-count">${count}</span>
+        </label>
+        ${sourceHealthHtml(source)}
+      </div>`;
     }).join('');
     const on = wired.filter((source) => sourceOn(source.id)).length;
     const counter = $('#source-count');
@@ -3969,9 +4013,9 @@
     const pir = data.pir;
     const sourceRows = data.sources.map((source) => {
       const status = sourceStatus(source);
-      const run = source.latest_run;
-      const runNote = run && run.message
-        ? `<br><span style="font-family:var(--mono);font-size:7.5px;color:var(--faint);line-height:1.45;display:block;margin-top:4px">${esc(run.message.slice(0, 130))}</span>`
+      const runNoteText = sourceRunMessage(source);
+      const runNote = runNoteText
+        ? `<br><span style="font-family:var(--mono);font-size:7.5px;color:var(--faint);line-height:1.45;display:block;margin-top:4px">${esc(runNoteText.slice(0, 130))}</span>`
         : '';
       return `<tr>
         <td><strong>${esc(source.name)}</strong><span><a href="${safeUrl(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.feed)}</a></span></td>
@@ -4149,16 +4193,21 @@
       }).join('');
       extra = `<table class="brief-runs"><thead><tr><th>Source</th><th>Observed</th><th>Where</th><th>Context</th></tr></thead><tbody>${rows}</tbody></table>`;
     } else if (section.id === 'health') {
-      const runs = data.runs || [];
+      const runs = section.runs || data.runs || [];
       const rows = runs.length
         ? runs.map((run) => {
             const cls = run.status;
             const text = run.status;
-            return `<tr><td>${esc(run.source_name)}</td><td><span class="brief-status ${esc(cls)}">${esc(text)}</span></td><td>${esc(run.stored ?? 0)}</td><td>${esc(run.message || '')}</td></tr>`;
+            const lastSuccess = run.last_success_at ? fmtDayTime(run.last_success_at) : '—';
+            const age = run.data_age_seconds != null ? humanizeAge(run.data_age_seconds) : 'unknown';
+            const stale = run.stale ? '<span class="brief-status skipped">stale</span>' : 'no';
+            const failed = run.status !== 'ok' && run.status !== 'empty';
+            const message = failed ? (run.failure_reason || 'No failure reason recorded.') : (run.message || '');
+            return `<tr><td>${esc(run.source_name)}</td><td><span class="brief-status ${esc(cls)}">${esc(text)}</span></td><td>${esc(lastSuccess)}</td><td>${esc(age)}</td><td>${stale}</td><td>${esc(run.stored ?? 0)}</td><td>${esc(message)}</td></tr>`;
           }).join('')
-        : '<tr><td>—</td><td><span class="brief-status skipped">not run</span></td><td>0</td><td>No live collection recorded.</td></tr>';
+        : '<tr><td>—</td><td><span class="brief-status skipped">not run</span></td><td>—</td><td>unknown</td><td>no</td><td>0</td><td>No live collection recorded.</td></tr>';
       const gaps = (section.gaps || []).map((gap) => `<li>${esc(gap)}</li>`).join('');
-      extra = `<table class="brief-runs"><thead><tr><th>Source</th><th>Status</th><th>Stored</th><th>Latest message</th></tr></thead><tbody>${rows}</tbody></table>
+      extra = `<table class="brief-runs"><thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Data age</th><th>Stale</th><th>Stored</th><th>Latest message</th></tr></thead><tbody>${rows}</tbody></table>
         <div class="brief-gaps"><h4>Data gaps</h4><ul>${gaps}</ul></div>`;
     }
     return `

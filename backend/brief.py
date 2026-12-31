@@ -119,10 +119,27 @@ def build_brief(overview: dict[str, Any]) -> dict[str, Any]:
     events = overview["events"]
     # Brief health covers the wired event feeds only. Part 3 vertical ingest rows
     # stay in the Hub ops panel and must not inflate the one-page brief.
-    runs = [
-        run for run in overview["runs"]
-        if run["source"] in WIRED_RUN_IDS or run["source"] not in PART3_VERTICAL_SOURCES
-    ]
+    source_by_id = {
+        source.get("id"): source for source in overview.get("sources") or []
+    }
+    runs = []
+    for run in overview["runs"]:
+        if run["source"] not in WIRED_RUN_IDS and run["source"] in PART3_VERTICAL_SOURCES:
+            continue
+        copy = dict(run)
+        health = (source_by_id.get(run["source"]) or {}).get("health") or {}
+        for key in (
+            "last_success_at",
+            "last_success_status",
+            "data_age_seconds",
+            "last_failure_at",
+            "last_failure_status",
+            "failure_reason",
+            "stale",
+            "stale_reason",
+        ):
+            copy[key] = health.get(key)
+        runs.append(copy)
     gaps = overview["data_gaps"]
     all_context = (
         [event for event in events if event.get("source") in LIVE_CONTEXT_SOURCES]
@@ -519,20 +536,37 @@ def _render_markdown(
                 )
             add("")
         elif section["id"] == "health":
-            add("| Source | Status | Stored | Latest message |")
-            add("|---|---|---|---|")
+            add("| Source | Status | Last success | Data age | Stale | Stored | Latest message |")
+            add("|---|---|---|---|---|---|---|")
             if section.get("runs"):
                 for run in section["runs"]:
+                    failed = run.get("status") not in {"ok", "empty"}
+                    message = (
+                        (run.get("failure_reason") or "No failure reason recorded.")
+                        if failed
+                        else run.get("message", "")
+                    )
                     add(
-                        "| {source} | {status} | {stored} | {message} |".format(
+                        "| {source} | {status} | {success} | {age} | {stale} | {stored} | {message} |".format(
                             source=_md_cell(run["source_name"]),
                             status=_md_cell(run["status"]),
+                            success=_md_cell(
+                                _short_time(run["last_success_at"])
+                                if run.get("last_success_at")
+                                else "—"
+                            ),
+                            age=_md_cell(
+                                humanize_age(int(run["data_age_seconds"]))
+                                if run.get("data_age_seconds") is not None
+                                else "unknown"
+                            ),
+                            stale=_md_cell("stale" if run.get("stale") else "no"),
                             stored=_md_cell(run.get("stored", 0)),
-                            message=_md_cell(run.get("message", "")),
+                            message=_md_cell(message),
                         )
                     )
             else:
-                add("| — | not run | 0 | No live collection recorded. |")
+                add("| — | not run | — | unknown | no | 0 | No live collection recorded. |")
             add("")
             add("**Data gaps**")
             add("")
