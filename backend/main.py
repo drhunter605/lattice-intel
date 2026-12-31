@@ -14,6 +14,7 @@ from . import __version__
 from .brief import build_brief
 from .config import FRONTEND_DIR, PIR
 from .db import count_watchlist, get_snapshot, list_watchlist
+from .exposure import build_area_exposure
 from .ingest import get_live_dynamic_regions, get_overview, run_live_ingest
 from .part3 import get_hub, run_er, submit_feedback
 from .part4 import get_part4
@@ -70,6 +71,17 @@ def overview(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.get("/api/exposure")
+def exposure(
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+    radius_km: float = Query(50.0, ge=1, le=500),
+    max_items: int = Query(3, ge=1, le=10),
+) -> dict:
+    """Return the static area-exposure reference card around one point."""
+    return build_area_exposure(lat, lon, radius_km=radius_km, max_items=max_items)
+
+
 @app.get("/api/regions")
 def regions() -> dict:
     """Return the region fields the map UI needs, without feed or policy internals."""
@@ -105,6 +117,7 @@ def regions() -> dict:
         "sources",
         "event_ids",
         "metrics",
+        "exposure",
         "rationale",
         "window_start",
         "window_end",

@@ -75,6 +75,30 @@ The **Part 5** register has 23 rows across 6 modules: 21 stubs, 1 manual web for
 - **NOAA CO-OPS:** one guarded water-level request per fixed station with `datum=MLLW`, `units=metric`, `time_zone=gmt`, `date=latest`. A failed station is recorded in the run message while other stations still save.
 - **FAA NAS:** one GET of airport-status XML. `Update_Time` is the observation time; only airports with coordinates in the static reference map become point events.
 
+## Static area exposure reference
+
+Automatic regions carry a 50 km area exposure card. It is static reference data, not a live feed, and it is not polled. The extract lives in `backend/data/exposure_reference.json.gz` and is built offline by `scripts/build_exposure_reference.py` (extracted **2026-12-30**).
+
+| Layer | Source | Licence | Filter and size |
+|---|---|---|---|
+| Ports | Natural Earth 10m ports | Public domain | All port points; 1,081 |
+| Airports | Natural Earth 10m airports | Public domain | Major, mid-size, and military airport points; spaceports excluded; 890 |
+| Power plants | WRI Global Power Plant Database | CC BY 4.0; cite World Resources Institute | Plants with capacity >= 100 MW and valid coordinates; 7,832 |
+| Hospitals | Wikidata hospital-class items | CC0 | Items classified under hospital (Q16917) with coordinates and a label; 35,600 unique items |
+| Population | Natural Earth 10m populated places | Public domain | Populated places with `POP_MAX` >= 50,000; 4,215 |
+
+Each card shows the nearest three matches per layer and straight-line distance from the region center. Population is the sum of static city population estimates inside 50 km, with the largest places listed. `GET /api/exposure?lat=&lon=` returns the same static card for one point; the lead detail uses it for the nearby high-exposure asset list at the lead location.
+
+Caveats shown in the API, UI, and brief:
+
+- Static reference only; not live telemetry and not a complete registry.
+- Distance is straight-line and ignores roads, terrain, and borders.
+- Ports, airports, power plants, and hospitals show proximity only, not operating status, capacity, damage, ownership, or current activity.
+- Population excludes towns under 50,000 and rural areas, and is not a current census count.
+- A missing entry means unknown coverage, not zero.
+
+The full card is attached to automatic regions and brief sections. The lead detail uses the point endpoint for a short nearby-asset list. Exposure data does not add to alert scores. `OurAirports` remains a separate static reference used by the FAA NAS connector.
+
 ## Reference sources (not polled)
 
 | Source | Spec role | Why it is not wired in v0.2 | License or terms to respect | Integration note |

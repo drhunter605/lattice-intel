@@ -29,6 +29,87 @@ def _freshness(event: dict[str, Any]) -> str:
     return humanize_age(int(event.get("freshness_seconds") or 0))
 
 
+def _fmt_km(value: Any) -> str:
+    try:
+        return f"{float(value):.1f} km"
+    except (TypeError, ValueError):
+        return ""
+
+
+def _fmt_population(value: Any) -> str:
+    try:
+        return f"{int(value):,}"
+    except (TypeError, ValueError):
+        return "0"
+
+
+def _exposure_items_text(layer: dict[str, Any] | None, kind: str, radius: float) -> str:
+    total = int((layer or {}).get("total") or 0)
+    items = (layer or {}).get("items") or []
+    if not items:
+        return f"None in static list within {radius:g} km (unknown, not zero)."
+    parts = []
+    for item in items:
+        distance = _fmt_km(item.get("distance_km"))
+        name = str(item.get("name") or "Unnamed")
+        if kind == "airports":
+            code = str(item.get("iata_code") or "").strip()
+            label = f"{name} ({code})" if code else name
+            parts.append(f"{label}, {distance}")
+        elif kind == "power_plants":
+            details = []
+            if item.get("capacity_mw") is not None:
+                details.append(f"{float(item['capacity_mw']):g} MW")
+            if item.get("fuel"):
+                details.append(str(item["fuel"]))
+            label = f"{name} ({', '.join(details)})" if details else name
+            parts.append(f"{label}, {distance}")
+        elif kind == "hospitals":
+            country = str(item.get("country") or "").strip()
+            label = f"{name}, {country}" if country else name
+            parts.append(f"{label}, {distance}")
+        else:
+            parts.append(f"{name}, {distance}")
+    text = "; ".join(parts)
+    if total > len(items):
+        text += f" (showing nearest {len(items)} of {total})"
+    return text
+
+
+def _exposure_population_text(population: dict[str, Any] | None, radius: float) -> str:
+    population = population or {}
+    count = int(population.get("places_count") or 0)
+    if count == 0:
+        return f"None in static city list within {radius:g} km (unknown, not zero)."
+    places = population.get("places") or []
+    names = ", ".join(
+        f"{item.get('name', 'Unnamed')} ({_fmt_km(item.get('distance_km'))})"
+        for item in places
+    )
+    suffix = f" (largest: {names})" if names else ""
+    estimate = _fmt_population(population.get("estimate"))
+    return f"~{estimate} from {count} populated place(s) within {radius:g} km{suffix}"
+
+
+def _exposure_regions(overview: dict[str, Any]) -> list[dict[str, Any]]:
+    regions = []
+    for region in overview.get("dynamic_regions") or []:
+        exposure = region.get("exposure")
+        if not isinstance(exposure, dict) or exposure.get("kind") != "static_reference":
+            continue
+        center = region.get("center") or exposure.get("center") or {}
+        regions.append(
+            {
+                "id": region.get("id", ""),
+                "name": region.get("name", "Automatic region"),
+                "lat": center.get("lat"),
+                "lon": center.get("lon"),
+                "exposure": exposure,
+            }
+        )
+    return regions
+
+
 def build_brief(overview: dict[str, Any]) -> dict[str, Any]:
     now = utcnow()
     mode = overview["mode"]
@@ -143,6 +224,37 @@ def build_brief(overview: dict[str, Any]) -> dict[str, Any]:
         },
     ]
     next_number = 5
+    exposure_regions = _exposure_regions(overview)
+    if exposure_regions:
+        exposure_caveats: list[str] = []
+        for region in exposure_regions:
+            for caveat in region["exposure"].get("caveats") or []:
+                if caveat not in exposure_caveats:
+                    exposure_caveats.append(caveat)
+        first_exposure = exposure_regions[0]["exposure"]
+        sections.append(
+            {
+                "id": "exposure",
+                "label": f"0{next_number} / Area exposure",
+                "title": (
+                    "Static area exposure for 1 automatic region"
+                    if len(exposure_regions) == 1
+                    else f"Static area exposure for {len(exposure_regions)} automatic regions"
+                ),
+                "paragraphs": [
+                    "Static reference only: nearby ports, airports, power plants, hospitals, and "
+                    f"city population within {float(first_exposure.get('radius_km') or 50):g} km "
+                    "of each automatic-region center. This shows proximity, not operating status, "
+                    "damage, or a current census count."
+                ],
+                "regions": exposure_regions,
+                "caveats": exposure_caveats,
+                "source_note": first_exposure.get("source_note", ""),
+                "reference_date": first_exposure.get("reference_date", ""),
+                "radius_km": first_exposure.get("radius_km", 50),
+            }
+        )
+        next_number += 1
     if context_events:
         sections.append(
             {
@@ -185,7 +297,9 @@ def build_brief(overview: dict[str, Any]) -> dict[str, Any]:
     method_note = (
         "Events use one schema (source, observed_at, freshness_seconds, confidence_tier, url). "
         "Score = category weights + convergence + proximity + recency, capped at 100; seismic "
-        "weight is 8 in this tectonic AOI. The AOI and gazetteer are static reference, not telemetry."
+        "weight is 8 in this tectonic AOI. The AOI and gazetteer are static reference, not telemetry. "
+        "Area exposure uses static reference points and city population estimates; it is not "
+        "telemetry or a damage assessment."
     )
 
     markdown = _render_markdown(
@@ -352,6 +466,43 @@ def _render_markdown(
                     f"{alert['score']}/100 · {', '.join(alert.get('source_names', alert['sources']))}"
                 )
             if section.get("signals"):
+                add("")
+        elif section["id"] == "exposure":
+            for region in section.get("regions", []):
+                exposure = region.get("exposure") or {}
+                radius = float(exposure.get("radius_km") or section.get("radius_km") or 50)
+                center = exposure.get("center") or {}
+                lat = region.get("lat", center.get("lat"))
+                lon = region.get("lon", center.get("lon"))
+                add(f"#### {region.get('name', 'Automatic region')}")
+                add("")
+                add(
+                    f"- **Center:** {float(lat):.2f}, {float(lon):.2f} · "
+                    f"static reference radius {radius:g} km"
+                )
+                add(f"- **Ports:** {_exposure_items_text(exposure.get('ports'), 'ports', radius)}")
+                add(f"- **Airports:** {_exposure_items_text(exposure.get('airports'), 'airports', radius)}")
+                add(
+                    f"- **Power plants:** "
+                    f"{_exposure_items_text(exposure.get('power_plants'), 'power_plants', radius)}"
+                )
+                add(
+                    f"- **Hospitals:** "
+                    f"{_exposure_items_text(exposure.get('hospitals'), 'hospitals', radius)}"
+                )
+                add(
+                    f"- **Population:** "
+                    f"{_exposure_population_text(exposure.get('population'), radius)}"
+                )
+                add("")
+            if section.get("caveats"):
+                add("**Area exposure caveats**")
+                add("")
+                for caveat in section["caveats"]:
+                    add(f"- {caveat}")
+                add("")
+            if section.get("source_note"):
+                add(section["source_note"])
                 add("")
         elif section["id"] == "context":
             add("| Source | Observed (UTC) | Where | Context | Link |")

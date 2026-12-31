@@ -534,6 +534,7 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
             "Automatic regions come from global FIRMS and USGS/EMSC clusters only; nearby natural-hazard, humanitarian, maritime, and airport context labels do not add to the score.",
             "PortWatch counts, ReliefWeb reports, NOAA NDBC/CO-OPS readings, and FAA NAS status are context only; ReliefWeb reports are country-level with no point geometry, and airport and chokepoint coordinates are static reference, not exact report or telemetry locations.",
             "Part 7/8/9 promoted cues are merged into this stream; their detailed pages keep the domain-specific evidence.",
+            "Automatic-region area exposure uses static reference points and static city population estimates. Nearby ports, airports, power plants, and hospitals show proximity only, not operating status, damage, or a current census count.",
         ],
     }
 

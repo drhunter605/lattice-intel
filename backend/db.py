@@ -112,6 +112,7 @@ def init_db() -> None:
                 sources_json TEXT NOT NULL DEFAULT '[]',
                 event_ids_json TEXT NOT NULL DEFAULT '[]',
                 metrics_json TEXT NOT NULL DEFAULT '{}',
+                exposure_json TEXT NOT NULL DEFAULT '{}',
                 rationale_json TEXT NOT NULL DEFAULT '[]',
                 window_start TEXT NOT NULL,
                 window_end TEXT NOT NULL,
@@ -588,6 +589,11 @@ def init_db() -> None:
         )
         _ensure_columns(
             conn,
+            "dynamic_regions",
+            {"exposure_json": "TEXT NOT NULL DEFAULT '{}'"},
+        )
+        _ensure_columns(
+            conn,
             "ingest_runs",
             {"fetched_at": "TEXT", "raw_observed_at": "TEXT"},
         )
@@ -969,9 +975,9 @@ def replace_dynamic_regions(
                     dataset, region_id, score, name, aoi_name, kind,
                     center_lat, center_lon, bbox_json, polygon_json, places_json,
                     question, intent, local_gaps_json, categories_json, sources_json,
-                    event_ids_json, metrics_json, rationale_json,
+                    event_ids_json, metrics_json, exposure_json, rationale_json,
                     window_start, window_end, created_at, updated_at, expires_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     dataset,
@@ -992,6 +998,7 @@ def replace_dynamic_regions(
                     json.dumps(region.get("sources") or []),
                     json.dumps(region.get("event_ids") or []),
                     json.dumps(region.get("metrics") or {}),
+                    json.dumps(region.get("exposure") or {}),
                     json.dumps(region.get("rationale") or []),
                     to_iso(from_iso(region["window_start"])),
                     to_iso(from_iso(region["window_end"])),
@@ -1005,6 +1012,12 @@ def replace_dynamic_regions(
 
 def _dynamic_region_from_row(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
+    exposure = json.loads(data.get("exposure_json") or "{}")
+    if not isinstance(exposure, dict) or not exposure:
+        # Backfill rows stored before the area-exposure column existed.
+        from .exposure import build_area_exposure
+
+        exposure = build_area_exposure(data["center_lat"], data["center_lon"])
     return {
         "id": data["region_id"],
         "pir_id": None,
@@ -1027,6 +1040,7 @@ def _dynamic_region_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "sources": json.loads(data["sources_json"] or "[]"),
         "event_ids": json.loads(data["event_ids_json"] or "[]"),
         "metrics": json.loads(data["metrics_json"] or "{}"),
+        "exposure": exposure,
         "rationale": json.loads(data["rationale_json"] or "[]"),
         "window_start": data["window_start"],
         "window_end": data["window_end"],
