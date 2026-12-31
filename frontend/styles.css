@@ -2540,3 +2540,158 @@ a { color: inherit; }
   .lead-actions { gap: 5px; }
   .lead-action { padding: 8px 9px; }
 }
+
+/* ---------- mobile touch and layout polish ---------- */
+html { -webkit-text-size-adjust: 100%; }
+.brief-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+@media (max-width: 900px) {
+  body { overflow-x: hidden; -webkit-tap-highlight-color: transparent; }
+  .view.is-active { overflow-x: clip; }
+
+  /* top bar, navigation and safe areas */
+  .topbar {
+    padding-top: max(10px, env(safe-area-inset-top));
+    padding-right: max(14px, env(safe-area-inset-right));
+    padding-left: max(14px, env(safe-area-inset-left));
+    row-gap: 6px;
+  }
+  .brand { min-height: 40px; }
+  .brand-mark { width: 30px; height: 30px; }
+  .brand-name { font-size: 12px; letter-spacing: 0.02em; white-space: normal; line-height: 1.15; }
+  .topbar-actions { gap: 8px; }
+  .btn-collect { min-height: 40px; padding: 8px 12px; font-size: 10px; }
+  .topnav { gap: 2px; padding-top: 2px; overflow: visible; flex-wrap: wrap; }
+  .nav-item { min-height: 44px; padding: 0 12px; font-size: 12.5px; }
+  .topnav .nav-item.is-active::after { left: 12px; right: 12px; bottom: 6px; }
+  .more-menu { left: auto; right: 0; top: calc(100% - 4px); min-width: 190px; z-index: 700; }
+  .more-item { min-height: 44px; padding: 10px 12px; font-size: 13px; }
+  .notice-strip {
+    padding: 8px max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+    font-size: 10px;
+  }
+
+  /* readable controls and larger tap targets */
+  .filter-host { padding: 0; margin-bottom: 10px; }
+  .filter-bar { gap: 8px; }
+  .filter-search-wrap svg { left: 11px; width: 14px; height: 14px; }
+  .filter-search { height: 42px; padding: 0 10px 0 32px; border-radius: 8px; font-size: 16px; }
+  .filter-toggle { height: 42px; padding: 0 12px; border-radius: 8px; font-size: 9.5px; }
+  .filter-panel { padding: 10px; }
+  .filter-grid { gap: 10px; }
+  .filter-field > span { font-size: 9px; }
+  .filter-field select { height: 42px; padding: 0 10px; border-radius: 7px; font-size: 16px; }
+  .filter-reset { min-height: 36px; padding: 6px 12px; font-size: 9.5px; }
+  .filter-more { flex: 0 0 auto; width: 150px; min-height: 44px; padding: 8px 10px; font-size: 9.5px; }
+  .filter-chip { min-height: 38px; padding: 9px 14px; font-size: 10px; }
+  .anomaly-filters { gap: 8px; margin-bottom: 10px; padding: 0; }
+  .source-ref-details summary { display: flex; align-items: center; min-height: 40px; padding: 4px 0; font-size: 10px; }
+  .source-list { max-height: 380px; }
+  .source-row { min-height: 44px; padding: 8px 4px 4px; }
+  .layer-row { min-height: 44px; padding: 9px 4px; }
+  .layer-row-name { font-size: 13px; }
+  .layer-row-sub { font-size: 9.5px; }
+  .layer-count { font-size: 10px; }
+  .source-health { font-size: 9.5px; }
+  .alert-card { padding: 12px 13px 11px 15px; }
+  .lead-action { min-height: 44px; padding: 11px 12px; font-size: 10px; }
+  .area-inline-link, .area-report-link { display: inline-flex; align-items: center; min-height: 38px; padding: 8px 2px; font-size: 10px; }
+  .rationale-more summary { padding: 10px 0; font-size: 10px; }
+
+  /* horizontal card strips */
+  .rail-left .rail-scroll { padding-right: max(14px, env(safe-area-inset-right)); padding-left: max(14px, env(safe-area-inset-left)); }
+  .watch-list, .signal-feed-list {
+    gap: 8px;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    scroll-padding-left: 2px;
+  }
+  .watch-card, .signal-card { min-height: 56px; padding: 10px; scroll-snap-align: start; }
+  .watch-card { width: 190px; }
+  .signal-card { width: 250px; }
+  .watch-name { max-width: none; font-size: 13px; }
+  .watch-meta { font-size: 9.5px; }
+  .signal-top { font-size: 9.5px; }
+  .signal-title { font-size: 12.5px; }
+  .signal-loc { font-size: 9.5px; }
+
+  /* map overlays */
+  .map-column .map-shell { height: 58vh; min-height: 360px; max-height: 500px; }
+  .map-heading { min-width: 0; flex: 0 1 auto; overflow: hidden; }
+  .map-heading h2 { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .map-heading .eyebrow { font-size: 8.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tool-btn { height: 40px; min-width: 40px; padding: 0 10px; border-radius: 9px; font-size: 10px; }
+  .tool-btn.square { width: 40px; font-size: 22px; }
+  .tool-btn svg { width: 16px; height: 16px; }
+  .map-source-chips { top: 62px; left: 10px; right: 10px; gap: 6px; max-width: none; }
+  .map-chip { min-height: 38px; padding: 7px 10px; border-radius: 6px; font-size: 9px; }
+  .map-hint { display: none; }
+  .map-legend { left: 10px; right: 10px; bottom: 10px; flex-direction: column; align-items: flex-start; gap: 5px; }
+  .legend-items { gap: 5px 10px; padding: 6px 8px; }
+  .legend-item { font-size: 8.5px; }
+  .map-nonspatial { max-width: 100%; text-align: left; font-size: 8.5px; }
+  .layer-panel { top: 62px; right: 10px; width: min(280px, calc(100vw - 20px)); padding: 12px; }
+  .layer-head { font-size: 10px; }
+  .layer-group-title { font-size: 9.5px; }
+  .layer-close { width: 36px; height: 36px; }
+  .layer-note { margin-left: 26px; font-size: 10px; }
+
+  /* triage timeline */
+  .triage-panel { height: 264px; padding: 10px 12px 8px; }
+  .triage-head h2 { font-size: 9.5px; }
+  .triage-note { max-width: 50%; font-size: 8.5px; }
+  .triage-row, .triage-axis-row { grid-template-columns: 104px minmax(0, 1fr); gap: 8px; }
+  .triage-row-label { font-size: 10px; }
+  .triage-tick { width: 4px; height: 16px; }
+  .triage-tick::before { content: ""; position: absolute; left: -9px; right: -9px; top: -8px; bottom: -8px; }
+
+  /* detail sheet */
+  .rail-right { height: min(80vh, 640px); border-radius: 16px 16px 0 0; }
+  body.detail-sheet-open .app-shell { padding-bottom: min(80vh, 640px); }
+  .detail-scroll { padding: 16px 16px calc(28px + env(safe-area-inset-bottom)); }
+  .detail-close, .icon-btn { width: 42px; height: 42px; font-size: 20px; }
+  .detail-title { font-size: 25px; }
+  .detail-empty .btn-ghost { min-height: 44px; padding: 11px 14px; font-size: 10px; }
+  .ev-foot a { display: inline-flex; align-items: center; min-height: 38px; padding: 8px 2px; font-size: 9.5px; }
+
+  /* tables and dashboards */
+  .hub-scroll, .source-table-wrap, .code-block { -webkit-overflow-scrolling: touch; }
+  .hub-table { font-size: 10px; }
+  .hub-table th { padding: 8px 9px; font-size: 8px; }
+  .hub-table td { padding: 8px 9px; }
+
+  /* daily brief */
+  .brief-side-btn { min-height: 46px; padding: 12px; font-size: 12px; }
+  .brief-side-card p { font-size: 12px; }
+  .brief-map-btn { min-height: 38px; padding: 8px 12px; font-size: 9px; }
+  .brief-evidence, .brief-runs { display: table; min-width: 560px; white-space: normal; }
+  .brief-runs.exposure-table { min-width: 100%; }
+  .brief-evidence th, .brief-runs th { font-size: 8.5px; }
+  .brief-evidence td, .brief-runs td { padding: 8px 10px 8px 0; font-size: 11.5px; }
+  .brief-evidence td:first-child, .brief-runs td:first-child { font-size: 9px; }
+  .brief-evidence td { min-width: 96px; }
+  .brief-gaps li { font-size: 12px; }
+  .brief-method-note { font-size: 11.5px !important; }
+  .brief-signal-list li { font-size: 12px; }
+
+  .toast { bottom: max(16px, env(safe-area-inset-bottom)); padding: 12px 14px; font-size: 11px; }
+}
+
+@media (max-width: 620px) {
+  .brand-name { font-size: 11.5px; }
+  .map-topline { top: 10px; left: 10px; right: 10px; gap: 6px; }
+  .map-heading { padding: 8px 10px 9px; }
+  .map-heading h2 { font-size: 13px; }
+  .map-column .map-shell { height: 56vh; min-height: 340px; max-height: 470px; }
+  .map-source-chips { top: 62px; }
+  .layer-panel { top: 62px; }
+  .triage-panel { height: 268px; }
+  .rail-left .rail-scroll { padding-right: max(12px, env(safe-area-inset-right)); padding-left: max(12px, env(safe-area-inset-left)); }
+  .watch-card { width: 176px; }
+  .signal-card { width: 232px; }
+  .brief-paper { padding: 24px 14px 22px; }
+  .brief-paper h1 { font-size: 40px; }
+  .brief-section h2 { font-size: 25px; }
+  .hub-inner { padding: 16px max(12px, env(safe-area-inset-right)) 46px max(12px, env(safe-area-inset-left)); }
+  .method-inner { padding: 22px max(12px, env(safe-area-inset-right)) 46px max(12px, env(safe-area-inset-left)); }
+}

@@ -1,0 +1,22 @@
+# Render Blueprint: one free Python web service for LATTICE.
+# In Render: New > Blueprint, select the lattice-intel repo, then Apply.
+services:
+  - type: web
+    name: lattice-intel
+    runtime: python
+    plan: free
+    region: oregon
+    branch: main
+    autoDeployTrigger: commit
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      # Fewer retries keep a live run short when a shared IP is rate-limited.
+      - key: LATTICE_MAX_RETRIES
+        value: "1"
+      # Use a random cache salt instead of the local default.
+      - key: LATTICE_CACHE_SALT
+        generateValue: true
