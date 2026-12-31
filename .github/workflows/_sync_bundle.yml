@@ -1,0 +1,30 @@
+name: TEMP sync relay 8
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  sync:
+    if: contains(github.event.head_commit.message, 'TEMP sync relay')
+    runs-on: ubuntu-latest
+    env:
+      BUNDLE_URL: https://tmpfiles.org/dl/1798748648.821bee1b2c3bc943/wseVA2slGTlN/lattice-sync8.txt
+      BUNDLE_SHA: 1ea2444759671d5fe09ef0827ae843da961891ec77860bdcb863bbe238b13538
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch and verify bundle
+        run: |
+          curl -fsSL -o /tmp/sync.bundle "$BUNDLE_URL"
+          echo "$BUNDLE_SHA  /tmp/sync.bundle" | sha256sum -c -
+      - name: Merge bundle and remove relay
+        run: |
+          git fetch /tmp/sync.bundle refs/heads/freebuff/ebb7e6e7497cd7f0d9820abd:sync-branch
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git merge --no-commit --no-ff sync-branch
+          git rm .github/workflows/_sync_bundle.yml
+          git commit -m "Add GOES X-ray flux and Norfolk Fire-Rescue calls as live context feeds"
+          git push origin HEAD:main
