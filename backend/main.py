@@ -67,10 +67,15 @@ def _access_password() -> str:
     return os.getenv("LATTICE_ACCESS_PASSWORD", "").strip()
 
 
+def _login_required() -> bool:
+    flag = os.getenv("LATTICE_REQUIRE_LOGIN", "").strip().lower()
+    return flag in {"1", "true", "yes", "on"}
+
+
 @app.middleware("http")
 async def _require_password(request: Request, call_next):
-    """Optional shared password (HTTP Basic). Off when the env var is empty."""
-    password = _access_password()
+    """Optional shared password (HTTP Basic). Off unless the login is turned on."""
+    password = _access_password() if _login_required() else ""
     if not password or request.url.path == "/api/health" or request.method == "OPTIONS":
         return await call_next(request)
     authorized = False

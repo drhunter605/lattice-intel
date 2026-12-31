@@ -434,6 +434,9 @@ def test_optional_password_gate(client, isolated_db, monkeypatch):
     import base64
 
     monkeypatch.setenv("LATTICE_ACCESS_PASSWORD", "open-sesame")
+    # A password alone does not lock the site. The login needs an explicit opt-in.
+    assert client.get("/api/overview?mode=live").status_code == 200
+    monkeypatch.setenv("LATTICE_REQUIRE_LOGIN", "1")
     assert client.get("/api/overview?mode=live").status_code == 401
     assert client.get("/").status_code == 401
     assert client.get("/api/health").status_code == 200
