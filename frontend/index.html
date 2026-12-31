@@ -27,10 +27,15 @@
           </svg>
         </span>
         <span class="brand-text">
-          <span class="brand-name">LATTICE</span>
-          <span class="brand-sub">Open-source fusion</span>
+          <span class="brand-name">FUSION INTELLIGENCE <span class="brand-pipe">|</span> CROSS-DOMAIN TRIAGE</span>
+          <span class="brand-sub">LATTICE · OSINT triage</span>
         </span>
       </button>
+
+      <div class="topbar-status" aria-label="System status">
+        <span class="status-pill-live">SYSTEM STATUS: <b id="proxy-count">0</b> ACTIVE PROXIES</span>
+        <span class="status-pill-soft"><b id="watch-count">0</b> ACTIVE WATCH TARGETS</span>
+      </div>
 
       <nav class="topnav" aria-label="Primary">
         <button class="nav-item is-active" type="button" data-view="cop">Map</button>
@@ -53,8 +58,7 @@
 
       <div class="topbar-actions">
         <div class="clock" title="Coordinated Universal Time">
-          <span class="clock-label">UTC</span>
-          <span id="clock">--:--:--</span>
+          <span id="clock">---- -- -- --:--:-- UTC</span>
         </div>
         <button class="btn-collect" id="collect-btn" type="button">
           <span class="collect-spinner" aria-hidden="true"></span>
@@ -77,8 +81,24 @@
     <main class="workspace" id="workspace">
       <!-- Map and anomalies -->
       <section class="view cop-view is-active" id="view-cop" aria-label="Map and anomalies">
-        <aside class="rail rail-left" id="left-rail" aria-label="Data sources and anomalies">
+        <aside class="rail rail-left" id="left-rail" aria-label="Watch targets, live feed and data sources">
           <div class="rail-scroll">
+            <section class="feed-block watch-block" aria-label="Watch targets">
+              <div class="block-head">
+                <h2>Watch targets</h2>
+                <span class="count-badge" id="watch-targets-count">0</span>
+              </div>
+              <div class="filter-host" id="targets-filter-controls"></div>
+              <div class="watch-list" id="watch-targets-list"></div>
+            </section>
+            <section class="feed-block signal-feed-block" aria-label="Live signal feed">
+              <div class="block-head">
+                <h2>Live signal feed</h2>
+                <span class="count-badge" id="live-signal-count">0</span>
+              </div>
+              <div class="filter-host" id="events-filter-controls"></div>
+              <div class="signal-feed-list" id="live-signal-list"></div>
+            </section>
             <section class="pir-card" id="pir-card" aria-label="Priority intelligence requirement"></section>
             <section class="feed-block source-block" aria-label="Data sources">
               <div class="block-head">
@@ -108,6 +128,7 @@
                 <h2>Anomalies</h2>
                 <span class="count-badge coral" id="anomaly-count">0</span>
               </div>
+              <div class="filter-host" id="leads-filter-controls"></div>
               <div class="anomaly-filters" id="anomaly-filters" role="group" aria-label="Filter anomalies">
                 <button class="filter-chip is-active" type="button" data-anomaly-filter="all">All</button>
                 <button class="filter-chip" type="button" data-anomaly-filter="multi">Corroborated</button>
@@ -118,6 +139,7 @@
           </div>
         </aside>
 
+        <div class="map-column">
         <section class="map-shell" id="map-shell" aria-label="Map">
           <div id="map" aria-label="Map of the selected area"></div>
           <div class="map-topline">
@@ -140,6 +162,8 @@
             </div>
           </div>
 
+          <div class="map-source-chips" id="map-source-chips" aria-label="Live map layers"></div>
+
           <aside class="layer-panel" id="layer-panel" hidden aria-label="Map layers"></aside>
 
           <div class="map-hint" id="map-hint">Click an anomaly to locate it. Click the map to see anomalies close by.</div>
@@ -150,8 +174,16 @@
 
           <div class="map-attribution">Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics</div>
         </section>
+        <section class="triage-panel" aria-label="Triage timeline and evidence matrix">
+          <div class="triage-head">
+            <h2>Triage timeline &amp; evidence matrix</h2>
+            <span class="triage-note" id="triage-note">Loading live events…</span>
+          </div>
+          <div class="triage-matrix" id="triage-matrix"></div>
+        </section>
+        </div>
 
-        <aside class="rail rail-right" id="right-rail" aria-label="Alert detail">
+        <aside class="rail rail-right" id="right-rail" aria-label="Discovery lead detail">
           <div id="detail-content" class="detail-host"></div>
         </aside>
       </section>

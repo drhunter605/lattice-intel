@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .config import CATEGORY_META
+from .exposure import build_area_exposure
 from .normalize import from_iso, haversine_km, to_iso, utcnow
 from .regions import region_id_for_point
 
@@ -354,6 +355,7 @@ def _shape_cluster(
     points = [(item["lat"], item["lon"]) for item in cluster]
     bbox, polygon, center = _bbox_polygon(points)
     lat, lon = center["lat"], center["lon"]
+    exposure = build_area_exposure(lat, lon)
 
     # Prefer a named seismic place for the label; fall back to coordinates.
     place = ""
@@ -484,7 +486,11 @@ def _shape_cluster(
             "earthquake summaries only. No imagery, vehicle, or strike-confirmation feed is included.",
             "Thermal anomalies are never classified as strikes; seismic events have natural "
             "and industrial causes. This region fades out when the cluster falls below threshold.",
+            "Area exposure uses static reference data only. Nearby ports, airports, power "
+            "plants, hospitals, and population show proximity, not operating status, damage, "
+            "or a current census count.",
         ],
+        "exposure": exposure,
         "score": score,
         "categories": categories,
         "sources": sources,

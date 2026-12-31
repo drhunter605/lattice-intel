@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+import re
 from datetime import datetime
 from typing import Any, Callable
 
@@ -63,11 +65,12 @@ from .db import (
     prune_events,
     replace_dynamic_regions,
     replace_watchlist,
+    run_health_by_source,
     set_environment_state,
     upsert_events,
 )
 from .dynamic_regions import build_dynamic_alerts, build_dynamic_regions
-from .normalize import from_iso, to_iso, utcnow
+from .normalize import format_duration, from_iso, to_iso, utcnow
 from .ops import record_connector_ops
 from .part7 import log_connector_proxy_observations, run_part7_analysis
 from .regions import (
@@ -114,6 +117,13 @@ CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] 
 ]
 
 LIVE_CONTEXT_LOOKBACK_HOURS = 168
+INGEST_SUCCESS_STATUSES = {"ok", "empty"}
+SOURCE_STALE_AFTER_SECONDS = 2 * 3600
+_HTML_COMMENT_RE = re.compile(r"<!--.*?(?:-->|$)", re.DOTALL)
+_HTML_BLOCK_RE = re.compile(
+    r"<(script|style)\b[^>]*>.*?(?:</\1\s*>|$)", re.IGNORECASE | re.DOTALL
+)
+_HTML_TAG_RE = re.compile(r"<[!/?a-zA-Z][^>]*(?:>|$)")
 
 def _rebuild_alerts(
     dataset: str,
@@ -327,7 +337,87 @@ def run_live_ingest() -> dict[str, Any]:
     }
 
 
-def _build_data_gaps(mode: str, runs: list[dict[str, Any]]) -> list[str]:
+def _clean_failure_reason(message: Any) -> str:
+    """Keep the readable cause of a failure and drop HTML error bodies."""
+    text = _HTML_COMMENT_RE.sub(" ", str(message or ""))
+    text = _HTML_BLOCK_RE.sub(" ", text)
+    text = _HTML_TAG_RE.sub(" ", text)
+    text = " ".join(html.unescape(text).split()).rstrip(" :;,-")
+    if len(text) > 300:
+        text = text[:299].rstrip() + "…"
+    return text
+
+
+def _format_gap_time(value: Any) -> str:
+    if not value:
+        return "unknown"
+    try:
+        return from_iso(str(value)).strftime("%d %b %H:%M UTC")
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _stale_gap_detail(health: dict[str, Any]) -> str:
+    age = int(health.get("data_age_seconds") or 0)
+    return (
+        f"no successful poll for {format_duration(age)} "
+        f"(last success {_format_gap_time(health.get('last_success_at'))})."
+    )
+
+
+def _source_health(run_stats: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """Build one source's health from its latest success and failure runs."""
+    last_success = run_stats.get("last_success") or {}
+    last_failure = run_stats.get("last_failure") or {}
+    last_success_at = last_success.get("finished_at") or None
+    data_age_seconds: int | None = None
+    stale = False
+    stale_reason = ""
+    if last_success_at:
+        try:
+            age = max(0, int((now - from_iso(str(last_success_at))).total_seconds()))
+        except (TypeError, ValueError):
+            age = None
+        if age is not None:
+            data_age_seconds = age
+            if age > SOURCE_STALE_AFTER_SECONDS:
+                stale = True
+                stale_reason = f"No successful poll for {format_duration(age)}."
+    last_success_id = int(last_success.get("id") or 0)
+    last_failure_id = int(last_failure.get("id") or 0)
+    if last_success_id and last_failure_id:
+        failure_is_current = last_failure_id > last_success_id
+    else:
+        failure_is_current = bool(last_failure) and (
+            not last_success
+            or str(last_failure.get("finished_at") or "")
+            >= str(last_success.get("finished_at") or "")
+        )
+    failure_reason = (
+        _clean_failure_reason(last_failure.get("message"))
+        if failure_is_current
+        else ""
+    )
+    if failure_is_current and not failure_reason:
+        failure_reason = "No failure reason recorded."
+    return {
+        "last_success_at": last_success_at,
+        "last_success_status": last_success.get("status"),
+        "data_age_seconds": data_age_seconds,
+        "last_failure_at": last_failure.get("finished_at") or None,
+        "last_failure_status": last_failure.get("status"),
+        "failure_reason": failure_reason,
+        "stale": stale,
+        "stale_after_seconds": SOURCE_STALE_AFTER_SECONDS,
+        "stale_reason": stale_reason,
+    }
+
+
+def _build_data_gaps(
+    mode: str,
+    runs: list[dict[str, Any]],
+    source_health: dict[str, dict[str, Any]] | None = None,
+) -> list[str]:
     gaps: list[str] = []
     if mode == "demo":
         gaps.append(
@@ -350,12 +440,26 @@ def _build_data_gaps(mode: str, runs: list[dict[str, Any]]) -> list[str]:
             "to poll the wired feeds."
         )
     run_by_source = {run["source"]: run for run in runs}
+    health_by_source = source_health or {}
     for source, _ in CONNECTORS:
         run = run_by_source.get(source)
+        health = health_by_source.get(source) or {}
         if run is None:
             gaps.append(f"{source_name(source)} — no ingest run recorded.")
-        elif run["status"] in {"skipped", "error"}:
-            gaps.append(f"{source_name(source)} — {run['message']}")
+        elif run["status"] not in INGEST_SUCCESS_STATUSES:
+            reason = (
+                health.get("failure_reason")
+                or _clean_failure_reason(run.get("message"))
+                or "No failure reason recorded."
+            )
+            line = f"{source_name(source)} — {reason}"
+            if health.get("stale"):
+                if line[-1] not in ".!?":
+                    line += "."
+                line += f" Stale: {_stale_gap_detail(health)}"
+            gaps.append(line)
+        elif health.get("stale"):
+            gaps.append(f"{source_name(source)} — stale: {_stale_gap_detail(health)}")
     if not any(run["status"] == "ok" for run in runs):
         gaps.append(
             "No wired feed returned usable events in the latest run. Empty feeds are "
@@ -452,7 +556,12 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
     multi = [alert for alert in alerts if alert["tier"] == "multi-source"]
     signals = [alert for alert in alerts if alert["tier"] != "multi-source"]
     runs = latest_runs(mode)
-    gaps = _build_data_gaps(mode, runs)
+    run_stats = run_health_by_source(mode)
+    source_health = {
+        source: _source_health(run_stats.get(source) or {}, now)
+        for source, _ in CONNECTORS
+    }
+    gaps = _build_data_gaps(mode, runs, source_health)
 
     counts_by_category: dict[str, int] = {}
     for event in events:
@@ -478,6 +587,9 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
             }
             if run
             else None
+        )
+        copy["health"] = source_health.get(item["id"]) or _source_health(
+            run_stats.get(item["id"]) or {}, now
         )
         sources.append(copy)
 
@@ -534,6 +646,7 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
             "Automatic regions come from global FIRMS and USGS/EMSC clusters only; nearby natural-hazard, humanitarian, maritime, and airport context labels do not add to the score.",
             "PortWatch counts, ReliefWeb reports, NOAA NDBC/CO-OPS readings, and FAA NAS status are context only; ReliefWeb reports are country-level with no point geometry, and airport and chokepoint coordinates are static reference, not exact report or telemetry locations.",
             "Part 7/8/9 promoted cues are merged into this stream; their detailed pages keep the domain-specific evidence.",
+            "Automatic-region area exposure uses static reference points and static city population estimates. Nearby ports, airports, power plants, and hospitals show proximity only, not operating status, damage, or a current census count.",
         ],
     }
 

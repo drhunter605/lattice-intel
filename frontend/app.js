@@ -3,6 +3,11 @@
   'use strict';
 
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const FILTER_DEFAULTS = {
+    leads: { q: '', time: 'all', source: 'all', category: 'all', minScore: 0, sort: 'score-desc', open: false },
+    events: { q: '', time: 'all', source: 'all', category: 'all', minScore: 0, sort: 'time-desc', open: false },
+    targets: { q: '', time: 'all', source: 'all', category: 'all', minScore: 0, sort: 'default', open: false },
+  };
 
   const state = {
     mode: 'live',
@@ -57,7 +62,14 @@
     layers: { alerts: true, aoi: true, places: true },
     sourcesOn: {},
     anomalyFilter: 'all',
+    filters: {
+      leads: { ...FILTER_DEFAULTS.leads },
+      events: { ...FILTER_DEFAULTS.events },
+      targets: { ...FILTER_DEFAULTS.targets },
+    },
+    signalLimit: 5,
     nearby: null,
+    exposureCache: {},
     layerPanelOpen: false,
     toastTimer: null,
   };
@@ -315,11 +327,52 @@
   function sourceStatusInfo(source, counts) {
     if (source.status !== 'wired') return { cls: 'reference', label: 'Reference' };
     const run = source.latest_run;
+    const health = source.health || {};
     const count = counts[source.id] || 0;
     if (!run) return { cls: 'empty', label: 'Not run' };
-    if (run.status === 'ok') return { cls: 'ok', label: count > 0 ? 'Live' : 'Live · no events in 24 h' };
-    if (run.status === 'empty') return { cls: 'warn', label: 'Empty' };
+    if (run.status === 'ok') {
+      if (health.stale) return { cls: 'warn', label: 'Stale' };
+      return { cls: 'ok', label: count > 0 ? 'Live' : 'Live · no events in 24 h' };
+    }
+    if (run.status === 'empty') {
+      return { cls: 'warn', label: health.stale ? 'Stale · empty' : 'Empty' };
+    }
     return { cls: 'error', label: run.status === 'skipped' ? 'Skipped' : 'Error' };
+  }
+
+  function sourceRunFailed(run) {
+    return Boolean(run && run.status && run.status !== 'ok' && run.status !== 'empty');
+  }
+
+  function sourceRunMessage(source) {
+    const run = source.latest_run || {};
+    const health = source.health || {};
+    if (sourceRunFailed(run)) {
+      return health.failure_reason || 'No failure reason recorded.';
+    }
+    return run.message || '';
+  }
+
+  function sourceHealthHtml(source) {
+    const health = source.health || {};
+    const run = source.latest_run || {};
+    const successStatus = run.status === 'ok' || run.status === 'empty';
+    const lastSuccessAt = health.last_success_at || (successStatus ? run.finished_at : null);
+    const lastSuccess = lastSuccessAt ? fmtDayTime(lastSuccessAt) : 'never';
+    const dataAge = health.data_age_seconds != null ? humanizeAge(health.data_age_seconds) : 'unknown';
+    const parts = [
+      `<div class="source-health-meta"><span>Last success ${esc(lastSuccess)}</span><span>Data age ${esc(dataAge)}</span></div>`,
+    ];
+    if (health.stale) {
+      parts.push(`<div class="source-health-warn">Stale warning: ${esc(health.stale_reason || 'No recent successful poll.')}</div>`);
+    }
+    const failed = sourceRunFailed(run);
+    const reason = sourceRunMessage(source);
+    if (failed && reason) {
+      const tag = run.status === 'skipped' ? 'Skipped' : 'Failure';
+      parts.push(`<div class="source-health-error" title="${esc(reason)}"><b>${tag}</b> ${esc(reason)}</div>`);
+    }
+    return `<div class="source-health">${parts.join('')}</div>`;
   }
 
   // ---------- data access ----------
@@ -561,7 +614,6 @@
           { className: 'lattice-tooltip', direction: 'top', offset: [0, -34], opacity: 1 }
         );
         marker.addTo(mapGroups.alerts);
-        if (isSelected) marker.openTooltip();
       });
     }
 
@@ -627,6 +679,8 @@
     renderDetail();
     renderStaticReference();
     renderMapLayers();
+    renderWatchTargets();
+    renderTriageTimeline();
     updateMapHeading();
     openDetailRail();
     showAreaOnMap(area.id);
@@ -644,6 +698,8 @@
     renderDetail();
     renderStaticReference();
     renderMapLayers();
+    renderWatchTargets();
+    renderTriageTimeline();
     renderMapFocus(alert, area);
     updateMapHeading();
     if (openRail) openDetailRail();
@@ -847,15 +903,18 @@
       const status = sourceStatusInfo(source, counts);
       const count = counts[source.id] || 0;
       const checked = sourceOn(source.id);
-      const run = source.latest_run;
-      const note = run && run.message ? ` title="${esc(run.message)}"` : ` title="${esc(source.role || source.name)}"`;
-      return `<label class="layer-row source-row ${checked ? '' : 'is-off'}"${note}>
-        <input type="checkbox" data-source="${esc(source.id)}" ${checked ? 'checked' : ''}>
-        <span class="checkbox-ui"></span>
-        <span class="source-status-dot is-${status.cls}"></span>
-        <span class="layer-row-body"><span class="layer-row-name">${esc(source.name)}</span><span class="layer-row-sub">${esc(status.label)}</span></span>
-        <span class="layer-count">${count}</span>
-      </label>`;
+      const noteText = sourceRunMessage(source);
+      const note = noteText ? ` title="${esc(noteText)}"` : ` title="${esc(source.role || source.name)}"`;
+      return `<div class="source-item ${checked ? '' : 'is-off'}">
+        <label class="layer-row source-row ${checked ? '' : 'is-off'}"${note}>
+          <input type="checkbox" data-source="${esc(source.id)}" ${checked ? 'checked' : ''}>
+          <span class="checkbox-ui"></span>
+          <span class="source-status-dot is-${status.cls}"></span>
+          <span class="layer-row-body"><span class="layer-row-name">${esc(source.name)}</span><span class="layer-row-sub">${esc(status.label)}</span></span>
+          <span class="layer-count">${count}</span>
+        </label>
+        ${sourceHealthHtml(source)}
+      </div>`;
     }).join('');
     const on = wired.filter((source) => sourceOn(source.id)).length;
     const counter = $('#source-count');
@@ -867,29 +926,697 @@
     }
   }
 
+  // ---------- search and filters ----------
+  const FILTER_TIME_OPTIONS = [
+    ['all', 'Any time'],
+    ['1h', 'Last 1 h'],
+    ['6h', 'Last 6 h'],
+    ['24h', 'Last 24 h'],
+    ['7d', 'Last 7 days'],
+  ];
+  const FILTER_TIME_MS = { '1h': 3600000, '6h': 21600000, '24h': 86400000, '7d': 604800000 };
+  const FILTER_SCORE_OPTIONS = [[0, 'Any score'], [25, '25+'], [50, '50+'], [60, '60+'], [70, '70+']];
+  const FILTER_SORTS = {
+    leads: [['score-desc', 'Score: high to low'], ['score-asc', 'Score: low to high'], ['time-desc', 'Newest first'], ['time-asc', 'Oldest first'], ['title-asc', 'Title A–Z']],
+    events: [['time-desc', 'Newest first'], ['time-asc', 'Oldest first'], ['source-asc', 'Source A–Z'], ['title-asc', 'Title A–Z']],
+    targets: [['default', 'Default order'], ['score-desc', 'Score: high to low'], ['score-asc', 'Score: low to high'], ['time-desc', 'Latest activity'], ['name-asc', 'Name A–Z']],
+  };
+  const FILTER_PLACEHOLDERS = { leads: 'Search leads…', events: 'Search events…', targets: 'Search targets…' };
+
+  function validTimeMs(value) {
+    if (value == null || value === '') return null;
+    const ms = new Date(value).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  function joinSearchText(...values) {
+    const out = [];
+    const walk = (value) => {
+      if (value == null || value === '') return;
+      if (Array.isArray(value)) { value.forEach(walk); return; }
+      if (typeof value === 'object') { Object.values(value).forEach(walk); return; }
+      out.push(String(value));
+    };
+    values.forEach(walk);
+    return out.join(' ');
+  }
+
+  function textMatch(query, text) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return true;
+    const hay = String(text || '').toLowerCase();
+    return q.split(/\s+/).every((term) => hay.includes(term));
+  }
+
+  function timeMatch(value, range) {
+    if (!range || range === 'all') return true;
+    const span = FILTER_TIME_MS[range];
+    if (!span) return true;
+    const ms = validTimeMs(value);
+    return ms != null && ms >= Date.now() - span;
+  }
+
+  function optionMatch(selected, values) {
+    if (!selected || selected === 'all') return true;
+    const list = values instanceof Set ? values : (Array.isArray(values) ? values : [values]);
+    return Array.from(list).includes(selected);
+  }
+
+  function scoreMatch(score, minimum) {
+    const min = Number(minimum) || 0;
+    return min <= 0 || (Number(score) || 0) >= min;
+  }
+
+  function maxIsoTime(...values) {
+    let best = null;
+    let bestMs = -Infinity;
+    values.flat(Infinity).forEach((value) => {
+      const ms = validTimeMs(value);
+      if (ms != null && ms > bestMs) { bestMs = ms; best = value; }
+    });
+    return best;
+  }
+
+  function sourceNameMap() {
+    const names = new Map();
+    (state.data?.sources || []).forEach((source) => { if (source.id) names.set(source.id, source.name || source.id); });
+    (state.data?.events || []).forEach((event) => {
+      if (event.source && !names.has(event.source)) names.set(event.source, event.source_name || event.source);
+    });
+    allAlerts().forEach((alert) => (alert.sources || []).forEach((id, index) => {
+      if (id && alert.source_names && alert.source_names[index] && !names.has(id)) names.set(id, alert.source_names[index]);
+    }));
+    return names;
+  }
+
+  function targetFacets(area) {
+    const events = targetEvents(area);
+    const incidents = areaIncidents(area);
+    const sources = new Set();
+    const categories = new Set((area.categories || []).filter(Boolean));
+    incidents.forEach((alert) => {
+      alertSourceIds(alert).forEach((id) => sources.add(id));
+      (alert.categories || []).forEach((cat) => { if (cat) categories.add(cat); });
+      if (alert.primary_category) categories.add(alert.primary_category);
+    });
+    events.forEach((event) => {
+      if (event.source) sources.add(event.source);
+      if (event.category) categories.add(event.category);
+    });
+    const rawScore = area.score;
+    const score = rawScore != null && rawScore !== '' && Number.isFinite(Number(rawScore))
+      ? Number(rawScore)
+      : incidents.reduce((best, alert) => Math.max(best, Number(alert.score) || 0), 0);
+    const time = maxIsoTime(
+      incidents.flatMap((alert) => [alert.window_end, alert.window_start]),
+      events.map((event) => event.observed_at)
+    );
+    return { events, incidents, sources, categories, score, time };
+  }
+
+  function watchTargetData() {
+    const names = sourceNameMap();
+    return watchTargets().map((area, index) => {
+      const facets = targetFacets(area);
+      const search = joinSearchText(
+        areaLabel(area), area.name, area.aoi_name, area.intent, area.question,
+        area.kind === 'dynamic' ? 'automatic region' : 'hot zone',
+        area.metrics?.hazard_labels || [],
+        (area.places || []).map((place) => place.name),
+        Array.from(facets.sources).map((id) => names.get(id) || id),
+        Array.from(facets.categories).map((cat) => `${cat} ${catLabel(cat)}`)
+      );
+      return { area, index, facets, search };
+    });
+  }
+
+  function filterOptionsFor(kind) {
+    const names = sourceNameMap();
+    const sources = new Set();
+    const categories = new Set();
+    if (kind === 'leads') {
+      visibleAlerts().forEach((alert) => {
+        alertSourceIds(alert).forEach((id) => sources.add(id));
+        (alert.categories || []).forEach((cat) => { if (cat) categories.add(cat); });
+        if (alert.primary_category) categories.add(alert.primary_category);
+      });
+    } else if (kind === 'events') {
+      visibleEvents().forEach((event) => {
+        if (!event.observed_at) return;
+        if (event.source) sources.add(event.source);
+        if (event.category) categories.add(event.category);
+      });
+    } else {
+      watchTargets().forEach((area) => {
+        const facets = targetFacets(area);
+        facets.sources.forEach((id) => sources.add(id));
+        facets.categories.forEach((cat) => categories.add(cat));
+      });
+    }
+    return {
+      sources: Array.from(sources).filter(Boolean).map((id) => ({ id, label: names.get(id) || id }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+      categories: Array.from(categories).filter(Boolean).map((id) => ({ id, label: catLabel(id) }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    };
+  }
+
+  function activePanelFilterCount(kind) {
+    const f = state.filters[kind];
+    const d = FILTER_DEFAULTS[kind];
+    let count = 0;
+    if (f.time !== d.time) count += 1;
+    if (f.source !== d.source) count += 1;
+    if (f.category !== d.category) count += 1;
+    if (kind !== 'events' && Number(f.minScore || 0) !== Number(d.minScore || 0)) count += 1;
+    return count;
+  }
+
+  function scopeFiltersActive(kind) {
+    return Boolean(String(state.filters[kind].q || '').trim()) || activePanelFilterCount(kind) > 0;
+  }
+
+  function filterResetDisabled(kind) {
+    const f = state.filters[kind];
+    const d = FILTER_DEFAULTS[kind];
+    return !scopeFiltersActive(kind) && f.sort === d.sort;
+  }
+
+  function filterControlsHtml(kind, options) {
+    const f = state.filters[kind];
+    const panelId = `${kind}-filter-panel`;
+    const activeCount = activePanelFilterCount(kind);
+    const selectOptions = (items, selected) => items.map(([value, label]) =>
+      `<option value="${esc(value)}"${String(selected) === String(value) ? ' selected' : ''}>${esc(label)}</option>`
+    ).join('');
+    const sourceOptions = [['all', 'All sources'], ...options.sources.map((item) => [item.id, item.label])];
+    const categoryOptions = [['all', 'All categories'], ...options.categories.map((item) => [item.id, item.label])];
+    const scoreField = kind === 'events' ? '' : `<label class="filter-field"><span>Min score</span><select data-filter-scope="${kind}" data-filter-field="minScore">${selectOptions(FILTER_SCORE_OPTIONS, f.minScore)}</select></label>`;
+    return `<div class="filter-bar">
+      <div class="filter-search-wrap${f.q ? ' has-value' : ''}">
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.2" stroke="currentColor" stroke-width="1.3"/><path d="m10.2 10.2 3 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        <input class="filter-search" type="search" data-filter-scope="${kind}" data-filter-field="q" value="${esc(f.q)}" placeholder="${esc(FILTER_PLACEHOLDERS[kind])}" aria-label="${esc(FILTER_PLACEHOLDERS[kind].replace('…', ''))}">
+      </div>
+      <button class="filter-toggle${activeCount ? ' has-filters' : ''}" type="button" data-filter-toggle="${kind}" aria-expanded="${f.open ? 'true' : 'false'}" aria-controls="${panelId}" title="Toggle filters">Filters<span class="filter-count"${activeCount ? '' : ' hidden'}>${activeCount}</span></button>
+    </div>
+    <div class="filter-panel" id="${panelId}"${f.open ? '' : ' hidden'}>
+      <div class="filter-grid">
+        <label class="filter-field"><span>Time range</span><select data-filter-scope="${kind}" data-filter-field="time">${selectOptions(FILTER_TIME_OPTIONS, f.time)}</select></label>
+        <label class="filter-field"><span>Source</span><select data-filter-scope="${kind}" data-filter-field="source">${selectOptions(sourceOptions, f.source)}</select></label>
+        <label class="filter-field"><span>Category</span><select data-filter-scope="${kind}" data-filter-field="category">${selectOptions(categoryOptions, f.category)}</select></label>
+        ${scoreField}
+        <label class="filter-field filter-field-sort"><span>Sort order</span><select data-filter-scope="${kind}" data-filter-field="sort">${selectOptions(FILTER_SORTS[kind], f.sort)}</select></label>
+      </div>
+      <div class="filter-panel-foot"><button class="filter-reset" type="button" data-filter-reset="${kind}"${filterResetDisabled(kind) ? ' disabled' : ''}>Reset filters</button></div>
+    </div>`;
+  }
+
+  function syncFilterControls(kind) {
+    if (!state.data) return;
+    const host = $(`#${kind}-filter-controls`);
+    if (!host) return;
+    const options = filterOptionsFor(kind);
+    const f = state.filters[kind];
+    if (f.source !== 'all' && !options.sources.some((item) => item.id === f.source)) f.source = 'all';
+    if (f.category !== 'all' && !options.categories.some((item) => item.id === f.category)) f.category = 'all';
+    const sig = JSON.stringify(options);
+    if (host.dataset.filterSig === sig) return;
+    host.innerHTML = filterControlsHtml(kind, options);
+    host.dataset.filterSig = sig;
+  }
+
+  function refreshFilterControls(kind) {
+    const count = activePanelFilterCount(kind);
+    const toggle = $(`[data-filter-toggle="${kind}"]`);
+    if (toggle) {
+      toggle.classList.toggle('has-filters', count > 0);
+      const badge = $('.filter-count', toggle);
+      if (badge) { badge.textContent = String(count); badge.hidden = count === 0; }
+    }
+    const reset = $(`[data-filter-reset="${kind}"]`);
+    if (reset) reset.disabled = filterResetDisabled(kind);
+    const search = $(`input[data-filter-scope="${kind}"][data-filter-field="q"]`);
+    if (search) search.closest('.filter-search-wrap')?.classList.toggle('has-value', Boolean(search.value.trim()));
+  }
+
+  function leadTime(alert) {
+    return maxIsoTime(alert.window_end, alert.window_start, alert.created_at);
+  }
+
+  function leadSearchText(alert) {
+    return joinSearchText(
+      alert.title, alert.summary, alert.location_name, alert.id, alert.tier,
+      alert.primary_category, alert.categories, alert.sources, alert.source_names,
+      alert.rationale, alert.region_id
+    );
+  }
+
+  function eventSearchText(event) {
+    return joinSearchText(
+      event.title, event.summary, event.location_name, event.source, event.source_name,
+      event.category, catLabel(event.category), event.id
+    );
+  }
+
+  function sortLeadRows(rows, sort) {
+    const list = rows.slice();
+    const time = (alert) => validTimeMs(leadTime(alert)) || 0;
+    if (sort === 'score-asc') return list.sort((a, b) => ((Number(a.score) || 0) - (Number(b.score) || 0)) || (time(b) - time(a)));
+    if (sort === 'time-desc') return list.sort((a, b) => (time(b) - time(a)) || ((Number(b.score) || 0) - (Number(a.score) || 0)));
+    if (sort === 'time-asc') return list.sort((a, b) => (time(a) - time(b)) || ((Number(b.score) || 0) - (Number(a.score) || 0)));
+    if (sort === 'title-asc') return list.sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+    return list.sort((a, b) => ((Number(b.score) || 0) - (Number(a.score) || 0)) || (time(b) - time(a)));
+  }
+
+  function sortEventRows(rows, sort) {
+    const list = rows.slice();
+    const time = (event) => validTimeMs(event.observed_at) || 0;
+    if (sort === 'time-asc') return list.sort((a, b) => time(a) - time(b));
+    if (sort === 'source-asc') return list.sort((a, b) => `${a.source_name || a.source || ''}`.localeCompare(`${b.source_name || b.source || ''}`) || time(b) - time(a));
+    if (sort === 'title-asc') return list.sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+    return list.sort((a, b) => time(b) - time(a));
+  }
+
+  function sortTargetRows(rows, sort) {
+    const list = rows.slice();
+    if (sort === 'score-desc') return list.sort((a, b) => (b.facets.score - a.facets.score) || (a.index - b.index));
+    if (sort === 'score-asc') return list.sort((a, b) => (a.facets.score - b.facets.score) || (a.index - b.index));
+    if (sort === 'time-desc') return list.sort((a, b) => ((validTimeMs(b.facets.time) || 0) - (validTimeMs(a.facets.time) || 0)) || (a.index - b.index));
+    if (sort === 'name-asc') return list.sort((a, b) => areaLabel(a.area).localeCompare(areaLabel(b.area)) || (a.index - b.index));
+    return list.sort((a, b) => a.index - b.index);
+  }
+
+  function renderFilterScope(kind) {
+    if (kind === 'leads') renderFeeds();
+    else if (kind === 'events') renderLiveSignalFeed();
+    else if (kind === 'targets') renderWatchTargets();
+  }
+
+  function resetFilterScope(kind) {
+    const open = state.filters[kind].open;
+    state.filters[kind] = { ...FILTER_DEFAULTS[kind], open };
+    if (kind === 'events') state.signalLimit = 5;
+    const host = $(`#${kind}-filter-controls`);
+    if (host) host.dataset.filterSig = '';
+    renderFilterScope(kind);
+  }
+
   function renderFeeds() {
+    syncFilterControls('leads');
     const data = state.data;
+    const f = state.filters.leads;
     const all = visibleAlerts();
     const multi = all.filter((alert) => alert.tier === 'multi-source');
     const signals = all.filter((alert) => alert.tier !== 'multi-source');
     const filter = state.anomalyFilter;
-    const shown = filter === 'multi' ? multi : filter === 'unconfirmed' ? signals : [...multi, ...signals];
-    $('#anomaly-count').textContent = String(shown.length);
+    const tierShown = filter === 'multi' ? multi : filter === 'unconfirmed' ? signals : [...multi, ...signals];
+    const shown = sortLeadRows(tierShown.filter((alert) =>
+      textMatch(f.q, leadSearchText(alert))
+      && timeMatch(leadTime(alert), f.time)
+      && optionMatch(f.source, alertSourceIds(alert))
+      && optionMatch(f.category, [...(alert.categories || []), alert.primary_category])
+      && scoreMatch(alert.score, f.minScore)
+    ), f.sort);
+    const active = scopeFiltersActive('leads');
+    $('#anomaly-count').textContent = active ? `${shown.length}/${all.length}` : String(shown.length);
     $$('#anomaly-filters .filter-chip').forEach((chip) => {
-      const active = chip.dataset.anomalyFilter === filter;
-      chip.classList.toggle('is-active', active);
-      chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+      const chipActive = chip.dataset.anomalyFilter === filter;
+      chip.classList.toggle('is-active', chipActive);
+      chip.setAttribute('aria-pressed', chipActive ? 'true' : 'false');
     });
     if (!shown.length) {
-      const body = all.length
-        ? 'No anomaly matches this tier filter. Pick another filter or turn on more data sources.'
-        : (data.mode === 'live'
-          ? 'No cluster of two or more independent feeds met the rule in the last 24 h. Check the data sources for gaps.'
-          : 'No cluster of two or more independent feeds met the rule in the last 24 h.');
-      $('#anomaly-list').innerHTML = emptyFeedHtml('No anomalies in view', body);
+      let body;
+      if (active) body = 'No leads match the current search or filters. Change or reset them.';
+      else if (all.length) body = 'No anomaly matches this tier filter. Pick another filter or turn on more data sources.';
+      else body = data.mode === 'live'
+        ? 'No cluster of two or more independent feeds met the rule in the last 24 h. Check the data sources for gaps.'
+        : 'No cluster of two or more independent feeds met the rule in the last 24 h.';
+      $('#anomaly-list').innerHTML = emptyFeedHtml(active ? 'No matching leads' : 'No anomalies in view', body);
       return;
     }
     $('#anomaly-list').innerHTML = shown.map((alert) => alertCardHtml(alert, true)).join('');
+  }
+
+  // ---------- watch targets, live feed, status, map chips, evidence matrix ----------
+  const MAP_SOURCE_GROUPS = [
+    { key: 'firms', label: 'FIRMS', color: '#ff6b4b', match: /firms/i },
+    { key: 'adsb', label: 'ADS-B', color: '#62d4f2', match: /adsb|opensky/i },
+    { key: 'nexrad', label: 'NEXRAD', color: '#f3c969', match: /nexrad/i },
+    { key: 'ioda', label: 'IODA', color: '#b59cff', match: /ioda/i },
+    { key: 'usgs', label: 'SEISMIC', color: '#6fe3b6', match: /usgs|emsc/i },
+  ];
+  const TRIAGE_ROWS = [
+    { key: 'thermal', label: 'Thermal (FIRMS)', color: '#ff6b4b' },
+    { key: 'aviation', label: 'Aviation (ADS-B / FAA)', color: '#62d4f2' },
+    { key: 'maritime', label: 'Maritime (PortWatch)', color: '#7fb6ff' },
+    { key: 'seismic', label: 'Seismic (USGS / EMSC)', color: '#d6f36a' },
+    { key: 'rf', label: 'RF / Radar (NEXRAD)', color: '#f3c969' },
+  ];
+  const OPTIONAL_TRIAGE_ROWS = [
+    { key: 'internet', label: 'Internet (IODA)', color: '#b59cff' },
+    { key: 'weather', label: 'Weather / Lightning', color: '#6fe3b6' },
+    { key: 'other', label: 'News / Context', color: '#a7b4b0' },
+  ];
+
+  function watchTargets() {
+    return regionAreas().filter((area) => area.kind === 'hot_zone' || area.kind === 'dynamic');
+  }
+
+  function targetEvents(area) {
+    return visibleEvents().filter((event) => event.location_precision === 'point'
+      && event.lat != null && event.lon != null
+      && pointMatchesArea(event.lat, event.lon, area));
+  }
+
+  function sparklineSvg(values, active) {
+    const w = 64, h = 24, pad = 3;
+    const max = Math.max(1, ...values);
+    const flat = values.every((value) => !value);
+    const points = values.map((value, index) => {
+      const x = pad + (index * (w - pad * 2)) / Math.max(1, values.length - 1);
+      const y = flat ? h / 2 : h - pad - (value / max) * (h - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    const color = active ? '#5fe0c8' : '#8a9a97';
+    return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-hidden="true"><polyline points="${points}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" opacity="${flat ? 0.4 : 0.95}"/></svg>`;
+  }
+
+  function renderWatchTargets() {
+    const host = $('#watch-targets-list');
+    const count = $('#watch-targets-count');
+    if (!host) return;
+    syncFilterControls('targets');
+    const f = state.filters.targets;
+    const allRows = watchTargetData();
+    const rows = sortTargetRows(allRows.filter(({ facets, search }) =>
+      textMatch(f.q, search)
+      && timeMatch(facets.time, f.time)
+      && optionMatch(f.source, facets.sources)
+      && optionMatch(f.category, facets.categories)
+      && scoreMatch(facets.score, f.minScore)
+    ), f.sort);
+    const activeFilters = scopeFiltersActive('targets');
+    if (count) count.textContent = activeFilters ? `${rows.length}/${allRows.length}` : String(allRows.length);
+    if (!rows.length) {
+      host.innerHTML = activeFilters
+        ? emptyFeedHtml('No matching targets', 'No targets match the current search or filters. Change or reset them.')
+        : emptyFeedHtml('No watch targets', 'Hot zones and automatic regions will appear here.');
+      return;
+    }
+    const now = Date.now();
+    host.innerHTML = rows.map(({ area, facets }) => {
+      const active = state.selectedAreaId === area.id;
+      const leads = facets.incidents.length;
+      const bins = new Array(10).fill(0);
+      facets.events.forEach((event) => {
+        const t = parseDate(event.observed_at).getTime();
+        if (t >= now - 86400000 && t <= now) {
+          const idx = Math.min(9, Math.max(0, Math.floor(((t - (now - 86400000)) / 86400000) * 10)));
+          bins[idx] += 1;
+        }
+      });
+      const meta = `${leads} lead${leads === 1 ? '' : 's'}${area.kind === 'dynamic' ? ' · auto region' : ''}${facets.score ? ` · score ${facets.score}` : ''}`;
+      return `<button class="watch-card${active ? ' is-active' : ''}" type="button" data-area-id="${esc(area.id)}" aria-pressed="${active ? 'true' : 'false'}" title="${esc(meta)}">
+        <span class="watch-main"><span class="watch-name">${esc(areaLabel(area))}</span><span class="watch-meta">${esc(meta)}</span></span>
+        <span class="watch-spark">${sparklineSvg(bins, active)}</span>
+      </button>`;
+    }).join('');
+  }
+
+  function renderLiveSignalFeed() {
+    const host = $('#live-signal-list');
+    const count = $('#live-signal-count');
+    if (!host || !state.data) return;
+    syncFilterControls('events');
+    const f = state.filters.events;
+    const all = visibleEvents().filter((event) => event.observed_at);
+    const filtered = all.filter((event) =>
+      textMatch(f.q, eventSearchText(event))
+      && timeMatch(event.observed_at, f.time)
+      && optionMatch(f.source, event.source)
+      && optionMatch(f.category, event.category)
+    );
+    const events = sortEventRows(filtered, f.sort);
+    const active = scopeFiltersActive('events');
+    if (count) count.textContent = active ? `${events.length}/${all.length}` : String(events.length);
+    if (!events.length) {
+      host.innerHTML = active
+        ? emptyFeedHtml('No matching events', 'No events match the current search or filters. Change or reset them.')
+        : emptyFeedHtml('No live events', 'No raw signal matches the enabled feeds.');
+      return;
+    }
+    const shown = events.slice(0, state.signalLimit);
+    const remaining = events.length - shown.length;
+    const more = remaining > 0
+      ? `<button class="filter-more" type="button" data-signal-more>Show ${Math.min(10, remaining)} more<span>${remaining} left</span></button>`
+      : '';
+    const cards = shown.map((event) => {
+      const time = parseDate(event.observed_at).toISOString().slice(11, 19);
+      const source = shortSourceName(event.source_name || event.source).toUpperCase();
+      const place = event.location_name && event.location_name !== 'Unnamed location'
+        ? event.location_name : catLabel(event.category);
+      return `<button class="signal-card" type="button" data-event-id="${esc(event.id)}" title="${esc(event.title)}">
+        <span class="signal-top"><span class="signal-time">${esc(time)}</span><span class="signal-sep">|</span><span class="signal-source" style="--cat:${catColor(event.category)}">${esc(source)}</span></span>
+        <span class="signal-title">${esc(event.title)}</span>
+        <span class="signal-loc">${esc(place)}</span>
+      </button>`;
+    }).join('');
+    host.innerHTML = cards + more;
+  }
+
+  function renderHeaderStatus() {
+    if (!state.data) return;
+    const wired = (state.data.sources || []).filter((source) => source.status === 'wired');
+    const activeProxies = wired.filter((source) => sourceOn(source.id) && source.latest_run && source.latest_run.status === 'ok').length;
+    const proxyEl = $('#proxy-count');
+    if (proxyEl) proxyEl.textContent = String(activeProxies);
+    const watchEl = $('#watch-count');
+    if (watchEl) watchEl.textContent = String(watchTargets().length);
+  }
+
+  function mapSourceGroupIds(group) {
+    return (state.data?.sources || [])
+      .filter((source) => source.status === 'wired' && group.match.test(`${source.id} ${source.name}`))
+      .map((source) => source.id);
+  }
+
+  function renderMapSourceChips() {
+    const host = $('#map-source-chips');
+    if (!host || !state.data) return;
+    const chips = MAP_SOURCE_GROUPS.map((group) => {
+      const ids = mapSourceGroupIds(group);
+      if (!ids.length) return '';
+      const active = ids.some((id) => sourceOn(id));
+      return `<button class="map-chip${active ? '' : ' is-off'}" type="button" data-source-group="${esc(group.key)}" style="--chip-color:${group.color}" aria-pressed="${active ? 'true' : 'false'}" title="Toggle ${esc(group.label)} source${ids.length === 1 ? '' : 's'}">${esc(group.label)}</button>`;
+    }).filter(Boolean);
+    chips.push('<span class="map-chip is-static" title="Static exposure reference appears on hot zones, automatic regions and area reports">EXPOSURE</span>');
+    host.innerHTML = chips.join('');
+  }
+
+  function triageEventKey(event) {
+    const text = `${event.source_name || ''} ${event.source || ''}`.toLowerCase();
+    const category = String(event.category || '');
+    if (/firms/.test(text) || category === 'thermal') return 'thermal';
+    if (/adsb|opensky|faa/.test(text) || category === 'air') return 'aviation';
+    if (/portwatch|ndbc|coops|\bais\b|maritime|vessel/.test(text) || category === 'maritime') return 'maritime';
+    if (/usgs|emsc|quake|seismic/.test(text) || category === 'seismic') return 'seismic';
+    if (/nexrad|radar/.test(text)) return 'rf';
+    if (/ioda/.test(text) || category === 'outage') return 'internet';
+    if (/meteo|weather|lightning|copernicus/.test(text) || category === 'weather' || category === 'lightning') return 'weather';
+    return 'other';
+  }
+
+  function renderTriageTimeline() {
+    const host = $('#triage-matrix');
+    const note = $('#triage-note');
+    if (!host) return;
+    if (!state.data) { host.innerHTML = ''; return; }
+    const all = visibleEvents().filter((event) => event.observed_at);
+    const keysPresent = new Set(all.map((event) => triageEventKey(event)));
+    const rows = [...TRIAGE_ROWS, ...OPTIONAL_TRIAGE_ROWS.filter((row) => keysPresent.has(row.key))];
+    const times = all.map((event) => parseDate(event.observed_at).getTime()).filter((value) => Number.isFinite(value));
+    const latest = times.length ? Math.max(...times) : Date.now();
+    let endMs = Date.now();
+    if (times.length && latest < endMs - 86400000) endMs = latest + 3600000;
+    const startMs = endMs - 86400000;
+    const selected = getSelected();
+    let winStart = null, winEnd = null;
+    if (selected && selected.window_start && selected.window_end) {
+      const a = parseDate(selected.window_start).getTime();
+      const b = parseDate(selected.window_end).getTime();
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        const pad = Math.max(0, b - a) < 60000 ? 30 * 60000 : 0;
+        const s = Math.max(startMs, a - pad), e = Math.min(endMs, b + pad);
+        if (e > s) { winStart = s; winEnd = e; }
+      }
+    }
+    const ticks = all.filter((event) => {
+      const t = parseDate(event.observed_at).getTime();
+      return t >= startMs && t <= endMs;
+    });
+    if (note) {
+      note.textContent = selected && winStart != null
+        ? `Correlated window · ${fmtWindow(selected.window_start, selected.window_end)}`
+        : `${ticks.length} live event${ticks.length === 1 ? '' : 's'} · last 24 h window`;
+    }
+    const axisTimes = [0, 0.25, 0.5, 0.75, 1].map((fraction) => new Date(startMs + fraction * 86400000).toISOString().slice(11, 16));
+    const winStyle = winStart != null
+      ? `left:${(((winStart - startMs) / 86400000) * 100).toFixed(2)}%;width:${Math.max(2, ((winEnd - winStart) / 86400000) * 100).toFixed(2)}%`
+      : '';
+    const rowHtml = rows.map((row) => {
+      const rowEvents = ticks.filter((event) => triageEventKey(event) === row.key);
+      const marks = rowEvents.map((event) => {
+        const t = parseDate(event.observed_at).getTime();
+        const pct = Math.min(100, Math.max(0, ((t - startMs) / 86400000) * 100));
+        const title = `${parseDate(event.observed_at).toISOString().slice(11, 19)} UTC · ${event.source_name || event.source} · ${event.title}`;
+        return `<button class="triage-tick" type="button" data-event-id="${esc(event.id)}" style="left:${pct.toFixed(2)}%;--tick:${row.color}" title="${esc(title)}" aria-label="${esc(title)}"></button>`;
+      }).join('');
+      return `<div class="triage-row"><div class="triage-row-label"><span class="triage-dot" style="--c:${row.color}"></span>${esc(row.label)}</div><div class="triage-track">${winStyle ? `<span class="triage-window-seg" style="${winStyle}"></span>` : ''}${marks}</div></div>`;
+    }).join('');
+    host.innerHTML = `<div class="triage-rows">${rowHtml}</div>
+      <div class="triage-axis-row"><span></span><div class="triage-axis">${axisTimes.map((label, index) => `<span>${esc(label)}${index === axisTimes.length - 1 ? ' UTC' : ''}</span>`).join('')}</div></div>`;
+  }
+
+  function setSourcesEnabled(ids, enabled) {
+    if (!ids.length) return;
+    ids.forEach((id) => { state.sourcesOn[id] = enabled; });
+    const selected = getSelected();
+    if (selected && !alertVisibleBySource(selected)) state.selectedId = null;
+    renderSources();
+    renderFeeds();
+    renderLegend();
+    renderMapLayers();
+    renderDetail();
+    renderWatchTargets();
+    renderLiveSignalFeed();
+    renderMapSourceChips();
+    renderHeaderStatus();
+    renderTriageTimeline();
+  }
+
+  function fmtPopulation(value) {
+    const n = Number(value || 0);
+    if (!Number.isFinite(n)) return '0';
+    if (n >= 1000000) return `${(n / 1000000).toFixed(n >= 10000000 ? 1 : 2)}M`;
+    if (n >= 1000) return `${Math.round(n / 1000)}k`;
+    return String(Math.round(n));
+  }
+
+  function fmtKm(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? `${n.toFixed(1)} km` : '';
+  }
+
+  function exposureItemText(kind, item) {
+    const name = item.name || 'Unnamed';
+    const km = fmtKm(item.distance_km);
+    if (kind === 'airports') {
+      return `${name}${item.iata_code ? ` (${item.iata_code})` : ''} · ${km}`;
+    }
+    if (kind === 'power_plants') {
+      const details = [];
+      if (item.capacity_mw != null) details.push(`${Number(item.capacity_mw).toLocaleString()} MW`);
+      if (item.fuel) details.push(item.fuel);
+      return `${name}${details.length ? ` (${details.join(' · ')})` : ''} · ${km}`;
+    }
+    if (kind === 'hospitals') {
+      return `${name}${item.country ? `, ${item.country}` : ''} · ${km}`;
+    }
+    return `${name} · ${km}`;
+  }
+
+  function exposureItemsHtml(layer, kind, radius) {
+    const items = layer && Array.isArray(layer.items) ? layer.items : [];
+    const total = Number((layer && layer.total) || 0);
+    if (!items.length) {
+      return `<span class="exposure-none">None within ${esc(radius)} km in static list (unknown, not zero).</span>`;
+    }
+    const list = items.map((item) => `<span class="exposure-item">${esc(exposureItemText(kind, item))}</span>`).join('');
+    const more = total > items.length ? `<span class="exposure-more">Showing nearest ${items.length} of ${total}</span>` : '';
+    return `${list}${more}`;
+  }
+
+  function exposurePopulationText(population, radius) {
+    const pop = population || {};
+    const count = Number(pop.places_count || 0);
+    if (!count) return `None within ${esc(radius)} km in static city list (unknown, not zero).`;
+    const places = Array.isArray(pop.places) ? pop.places : [];
+    const names = places.map((item) => `${item.name} (${fmtKm(item.distance_km)})`).join(', ');
+    return `~${esc(fmtPopulation(pop.estimate))} from ${esc(count)} populated place(s)${names ? `; largest: ${esc(names)}` : ''}`;
+  }
+
+  function exposureSummaryLine(exposure) {
+    if (!exposure || exposure.kind !== 'static_reference') return '';
+    const radius = Number(exposure.radius_km || 50);
+    const count = (layer) => Number((layer && layer.total) || 0);
+    return `Static ${radius} km: ${count(exposure.ports)} port(s) · ${count(exposure.airports)} airport(s) · ${count(exposure.power_plants)} power plant(s) · ${count(exposure.hospitals)} hospital(s) · pop ~${fmtPopulation((exposure.population || {}).estimate || 0)}`;
+  }
+
+  function exposureSectionHtml(exposure) {
+    if (!exposure || exposure.kind !== 'static_reference') return '';
+    const radius = Number(exposure.radius_km || 50);
+    const rows = [
+      ['ports', 'Ports'],
+      ['airports', 'Airports'],
+      ['power_plants', 'Power plants'],
+      ['hospitals', 'Hospitals'],
+    ].map(([kind, label]) => `<div class="exposure-row"><span class="eyebrow">${esc(label)} within ${esc(radius)} km</span><div class="exposure-values">${exposureItemsHtml(exposure[kind], kind, radius)}</div></div>`).join('');
+    const caveats = (exposure.caveats || []).map((caveat) => `<li>${esc(caveat)}</li>`).join('');
+    return `<section class="detail-section exposure-section">
+      <h3>Area exposure <span class="micro">STATIC REFERENCE</span></h3>
+      <p class="area-map-note">Reference date ${esc(exposure.reference_date || '')} · straight-line distance within ${esc(radius)} km. This is not live status or a damage assessment.</p>
+      <div class="exposure-grid">${rows}<div class="exposure-row"><span class="eyebrow">Population within ${esc(radius)} km</span><div class="exposure-values"><span class="exposure-item">${exposurePopulationText(exposure.population, radius)}</span></div></div></div>
+      ${caveats ? `<ul class="detail-gaps">${caveats}</ul>` : ''}
+      ${exposure.source_note ? `<p class="exposure-source">${esc(exposure.source_note)}</p>` : ''}
+    </section>`;
+  }
+
+  function nearbyExposureShell(body) {
+    return `<section class="detail-section exposure-nearby">
+      <h3>Nearby high-exposure assets <span class="micro">STATIC REFERENCE</span></h3>
+      ${body}
+    </section>`;
+  }
+
+  function nearbyExposureHtml(exposure) {
+    if (!exposure || exposure.kind !== 'static_reference') return '';
+    const radius = Number(exposure.radius_km || 50);
+    const items = [];
+    ['ports', 'airports', 'power_plants', 'hospitals'].forEach((kind) => {
+      ((exposure[kind] && exposure[kind].items) || []).forEach((item) => {
+        items.push({ ...item, _kind: kind });
+      });
+    });
+    const kindOrder = { ports: 0, airports: 1, power_plants: 2, hospitals: 3 };
+    items.sort((a, b) => (kindOrder[a._kind] - kindOrder[b._kind]) || (Number(a.distance_km) - Number(b.distance_km)));
+    const list = items.length
+      ? `<div class="nearby-asset-list">${items.slice(0, 5).map((item) => `<div class="nearby-asset" title="${esc(item._kind.replace(/_/g, ' '))}"><span class="nearby-asset-name">${esc(item.name || 'Unnamed')}</span><span class="nearby-asset-km">${esc(fmtKm(item.distance_km))}</span></div>`).join('')}</div>`
+      : `<p class="area-map-note">No listed assets within ${esc(radius)} km (unknown, not zero).</p>`;
+    return nearbyExposureShell(`${list}<p class="area-map-note">Within ${esc(radius)} km straight-line · reference date ${esc(exposure.reference_date || '')} · not live status.</p>`);
+  }
+
+  function leadExposureKey(alert) {
+    return `${Number(alert.lat).toFixed(2)},${Number(alert.lon).toFixed(2)}`;
+  }
+
+  function hydrateLeadExposure(alert) {
+    const slot = $('#lead-exposure-slot');
+    if (!slot || alert.lat == null || alert.lon == null) return;
+    const key = leadExposureKey(alert);
+    const cached = state.exposureCache[key];
+    if (cached) { slot.innerHTML = nearbyExposureHtml(cached); return; }
+    fetchJSON(`/api/exposure?lat=${encodeURIComponent(alert.lat)}&lon=${encodeURIComponent(alert.lon)}`)
+      .then((data) => {
+        state.exposureCache[key] = data;
+        const current = $('#lead-exposure-slot');
+        if (current && state.selectedId === alert.id) current.innerHTML = nearbyExposureHtml(data);
+      })
+      .catch(() => {
+        const current = $('#lead-exposure-slot');
+        if (current && state.selectedId === alert.id) {
+          current.innerHTML = nearbyExposureShell('<p class="area-map-note">Static reference is unavailable for this point.</p>');
+        }
+      });
   }
 
   function renderDynamicRegions() {
@@ -908,10 +1635,12 @@
       const detail = `${metrics.thermal_hotspots || 0} hotspot(s) · ${metrics.seismic_events || 0} quake(s)`
         + (contextCount ? ` · ${contextCount} context` : '')
         + (hazards.length ? ` · Natural hazard: ${hazards.join(', ')}` : '');
+      const exposureLine = exposureSummaryLine(area.exposure);
       return `<button class="alert-card dynamic-region-card" type="button" data-area-id="${esc(area.id)}" aria-pressed="${area.id === state.selectedAreaId}">
         <span class="alert-top"><span class="tier-chip ${multi ? 'multi-source' : 'unconfirmed'}">${multi ? '<i></i>Auto · multi-domain' : 'Auto · single domain'}</span><span class="nearby-dist">${esc(area.score ?? 0)}/100</span></span>
         <span class="alert-title">${esc(areaLabel(area))}</span>
         <span class="alert-loc">${ICON_PIN}${esc(detail)}</span>
+        ${exposureLine ? `<span class="alert-loc exposure-line">${esc(exposureLine)}</span>` : ''}
       </button>`;
     }).join('');
   }
@@ -1088,6 +1817,7 @@
         </div>
         ${hasGeometry ? `<button class="area-map-btn" type="button" data-action="fit-area" data-area-id="${esc(area.id)}">Fit area on map</button>` : ''}
         <p class="area-map-note">${hasGeometry ? 'The map shows all incidents and raw points in this area.' : 'Unmatched points outside the enabled packs stay in the global watch view.'}</p>
+        ${area.exposure ? exposureSectionHtml(area.exposure) : ''}
         <section class="detail-section">
           <h3>All incidents in this area <span class="section-count">${incidents.length}</span></h3>
           ${areaIncidentListHtml(incidents)}
@@ -1108,10 +1838,13 @@
         ? 'No point-anchored alert is stored for the live dataset. Raw signals and collection gaps remain visible.'
         : 'No live collection has run yet. Poll the wired public feeds to populate this view.';
     }
+    if (data && state.data && allAlerts().some(alertVisibleBySource)) {
+      body = 'Pick a discovery lead from the live signal feed, anomaly list or map to open its report.';
+    }
     const action = data && data.mode === 'live'
       ? `<button class="btn-ghost" type="button" data-action="collect">${state.collectRunning ? 'Collecting…' : 'Collect live'}</button>`
       : '';
-    return `<div class="detail-empty"><div class="detail-empty-icon">${ICON_RADAR}</div><h3>No signal selected</h3><p>${esc(body)}</p>${action}</div>`;
+    return `<div class="detail-empty"><div class="detail-empty-icon">${ICON_RADAR}</div><h3>No discovery lead selected</h3><p>${esc(body)}</p>${action}</div>`;
   }
 
   function renderNearbyPanel() {
@@ -1175,16 +1908,20 @@
       ? 'Collection cue only. Correlation does not establish intent, authorship, or that a strike occurred.'
       : 'Unconfirmed raw signal. Do not brief as a confirmed event.';
     const moreCount = Math.max(0, (alert.events || []).length - 7);
+    const rationale = alert.rationale || [];
+    const shownRationale = rationale.slice(0, 4);
+    const extraRationale = rationale.slice(4);
     host.innerHTML = `
       <div class="detail-scroll">
         <div class="detail-top">
-          <div class="detail-crumb"><span class="eyebrow">${isMulti ? 'Corroborated alert' : 'Unconfirmed signal'}</span><span class="detail-id">${esc(alert.id)}</span></div>
+          <div class="detail-crumb"><span class="eyebrow">Discovery lead</span><span class="detail-id">#${esc(alert.id)}</span></div>
           <button class="icon-btn detail-close" type="button" data-action="close-detail" aria-label="Close detail">×</button>
         </div>
         <div class="detail-hero">
           <div class="detail-hero-main">
             ${tierChip(alert.tier)}
             <h2 class="detail-title">${esc(alert.title)}</h2>
+            <div class="lead-confidence${isMulti ? ' is-high' : ''}"><span class="lead-confidence-dot"></span>${isMulti ? 'High confidence' : 'Unconfirmed'} · ${esc(alert.score)}% score</div>
           </div>
           <div class="score-dial ${isMulti ? 'is-multi' : ''}" style="--score:${esc(alert.score)}" title="Corroboration score ${esc(alert.score)} of 100"><span>${esc(alert.score)}</span><small>/100</small></div>
         </div>
@@ -1202,10 +1939,18 @@
         <div class="detail-sources">${sourcePillsHtml(alert)}</div>
 
         <section class="detail-section">
-          <h3>Fusion rationale</h3>
-          <ul class="rationale-list">${(alert.rationale || []).map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
+          <h3>Hypothesis assessment <span class="micro">CUE LOGIC</span></h3>
+          <p class="assessment-note">Rule-based cue fit, not an ACH matrix or a finding of intent.</p>
+          <ul class="rationale-list">${shownRationale.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
+          ${extraRationale.length ? `<details class="rationale-more"><summary>Show ${extraRationale.length} more cue check${extraRationale.length === 1 ? '' : 's'}</summary><ul class="rationale-list">${extraRationale.map((item) => `<li>${esc(item)}</li>`).join('')}</ul></details>` : ''}
           ${breakdownHtml(alert)}
         </section>
+
+        ${area && area.exposure
+          ? nearbyExposureHtml(area.exposure)
+          : (alert.lat != null && alert.lon != null
+            ? `<div id="lead-exposure-slot">${nearbyExposureHtml(state.exposureCache[leadExposureKey(alert)]) || nearbyExposureShell('<p class="area-map-note">Loading static reference…</p>')}</div>`
+            : '')}
 
         <section class="detail-section">
           <h3>Evidence chain <span class="section-count">${(alert.events || []).length}</span></h3>
@@ -1227,7 +1972,15 @@
           <ul class="detail-gaps">${gaps.map((gap) => `<li>${esc(gap)}</li>`).join('')}</ul>
           <p class="caveat-line">${esc(caveat)}</p>
         </section>
+
+        <div class="lead-actions">
+          ${area ? `<button class="lead-action is-primary" type="button" data-action="open-area" data-area-id="${esc(area.id)}">Open area report</button>` : ''}
+          <button class="lead-action" type="button" data-action="fit-lead">Fit lead on map</button>
+          <button class="lead-action" type="button" data-action="copy-summary">Copy lead summary</button>
+          <button class="lead-action" type="button" data-action="open-brief">Open daily brief</button>
+        </div>
       </div>`;
+    hydrateLeadExposure(alert);
   }
 
   // ---------- tradecraft (Part 2) ----------
@@ -3260,9 +4013,9 @@
     const pir = data.pir;
     const sourceRows = data.sources.map((source) => {
       const status = sourceStatus(source);
-      const run = source.latest_run;
-      const runNote = run && run.message
-        ? `<br><span style="font-family:var(--mono);font-size:7.5px;color:var(--faint);line-height:1.45;display:block;margin-top:4px">${esc(run.message.slice(0, 130))}</span>`
+      const runNoteText = sourceRunMessage(source);
+      const runNote = runNoteText
+        ? `<br><span style="font-family:var(--mono);font-size:7.5px;color:var(--faint);line-height:1.45;display:block;margin-top:4px">${esc(runNoteText.slice(0, 130))}</span>`
         : '';
       return `<tr>
         <td><strong>${esc(source.name)}</strong><span><a href="${safeUrl(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.feed)}</a></span></td>
@@ -3332,7 +4085,7 @@
         <article class="method-card full">
           <span class="eyebrow">Source register</span>
           <h2>Wired now, and mapped for later</h2>
-          <p>Core live feeds drive ${esc(pir.id)}: FIRMS, USGS, GDELT, and IODA. Part 7 adds EMSC as a second seismic summary feed and logs SWPC Kp/Dst plus Open-Meteo surface pressure to proxy_observations. Part 8 adds NEXRAD Level II from the AWS Open Data archive bucket and NWS Context API alerts by point. The live context layer adds GDACS, NASA EONET, IMF PortWatch, ReliefWeb (approved appname required), NOAA NDBC/CO-OPS, FAA NAS, and the OFAC SDN watchlist. These context feeds label the map, automatic regions, and brief; they do not add to alert scores. Every feed runs at the 30-minute guarded cadence unless a bulk policy applies. NEXRAD covers CONUS stations only; the Strait of Hormuz has no NEXRAD coverage. The other rows are integration targets from the build spec; they are shown so missing coverage is explicit, not hidden.</p>
+          <p>Core live feeds drive ${esc(pir.id)}: FIRMS, USGS, GDELT, and IODA. Part 7 adds EMSC as a second seismic summary feed and logs SWPC Kp/Dst plus Open-Meteo surface pressure to proxy_observations. Part 8 adds NEXRAD Level II from the AWS Open Data archive bucket and NWS Context API alerts by point. The live context layer adds GDACS, NASA EONET, IMF PortWatch, ReliefWeb (approved appname required), NOAA NDBC/CO-OPS, FAA NAS, and the OFAC SDN watchlist. Automatic regions also show a static 50 km area exposure card using Natural Earth ports and airports, WRI power plants, Wikidata hospitals, and Natural Earth populated places. These context feeds and static reference layers label the map, automatic regions, and brief; they do not add to alert scores. Every feed runs at the 30-minute guarded cadence unless a bulk policy applies. NEXRAD covers CONUS stations only; the Strait of Hormuz has no NEXRAD coverage. The other rows are integration targets from the build spec; they are shown so missing coverage is explicit, not hidden.</p>
           <div class="source-table-wrap">
             <table class="source-table">
               <thead><tr><th>Source</th><th>Access &amp; cadence</th><th>Status</th><th>Role &amp; handling rule</th></tr></thead>
@@ -3417,6 +4170,22 @@
       extra = `<ul class="brief-signal-list">${section.signals.map((signal) =>
         `<li><strong>${esc(signal.title)}</strong><span>${esc(signal.location_name)} · ${esc(signal.score)}/100 · ${esc((signal.source_names || []).join(', '))}<button class="brief-map-btn" type="button" data-brief-alert-id="${esc(signal.id)}">Map</button></span></li>`
       ).join('')}</ul>`;
+    } else if (section.id === 'exposure' && section.regions && section.regions.length) {
+      const blocks = section.regions.map((region) => {
+        const exposure = region.exposure || {};
+        const radius = Number(exposure.radius_km || section.radius_km || 50);
+        const pop = exposure.population || {};
+        const rows = [
+          ['Ports', exposureItemsHtml(exposure.ports, 'ports', radius)],
+          ['Airports', exposureItemsHtml(exposure.airports, 'airports', radius)],
+          ['Power plants', exposureItemsHtml(exposure.power_plants, 'power_plants', radius)],
+          ['Hospitals', exposureItemsHtml(exposure.hospitals, 'hospitals', radius)],
+          ['Population', `<span class="exposure-item">${exposurePopulationText(pop, radius)}</span>`],
+        ].map(([label, value]) => `<tr><td>${esc(label)}</td><td>${value}</td></tr>`).join('');
+        return `<div class="brief-exposure-region"><h3>${esc(region.name)}</h3><p class="brief-exposure-loc">${esc(fmtCoord(region.lat, region.lon))} · static reference radius ${esc(radius)} km</p><table class="brief-runs exposure-table"><thead><tr><th>Layer</th><th>Nearby static reference</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      }).join('');
+      const caveats = (section.caveats || []).map((item) => `<li>${esc(item)}</li>`).join('');
+      extra = `${blocks}${caveats ? `<ul class="brief-exposure-caveats">${caveats}</ul>` : ''}${section.source_note ? `<p class="brief-exposure-source">${esc(section.source_note)}</p>` : ''}`;
     } else if (section.id === 'context' && section.events && section.events.length) {
       const rows = section.events.map((event) => {
         const observed = String(event.observed_at || '').replace('T', ' ').slice(0, 16);
@@ -3424,16 +4193,21 @@
       }).join('');
       extra = `<table class="brief-runs"><thead><tr><th>Source</th><th>Observed</th><th>Where</th><th>Context</th></tr></thead><tbody>${rows}</tbody></table>`;
     } else if (section.id === 'health') {
-      const runs = data.runs || [];
+      const runs = section.runs || data.runs || [];
       const rows = runs.length
         ? runs.map((run) => {
             const cls = run.status;
             const text = run.status;
-            return `<tr><td>${esc(run.source_name)}</td><td><span class="brief-status ${esc(cls)}">${esc(text)}</span></td><td>${esc(run.stored ?? 0)}</td><td>${esc(run.message || '')}</td></tr>`;
+            const lastSuccess = run.last_success_at ? fmtDayTime(run.last_success_at) : '—';
+            const age = run.data_age_seconds != null ? humanizeAge(run.data_age_seconds) : 'unknown';
+            const stale = run.stale ? '<span class="brief-status skipped">stale</span>' : 'no';
+            const failed = run.status !== 'ok' && run.status !== 'empty';
+            const message = failed ? (run.failure_reason || 'No failure reason recorded.') : (run.message || '');
+            return `<tr><td>${esc(run.source_name)}</td><td><span class="brief-status ${esc(cls)}">${esc(text)}</span></td><td>${esc(lastSuccess)}</td><td>${esc(age)}</td><td>${stale}</td><td>${esc(run.stored ?? 0)}</td><td>${esc(message)}</td></tr>`;
           }).join('')
-        : '<tr><td>—</td><td><span class="brief-status skipped">not run</span></td><td>0</td><td>No live collection recorded.</td></tr>';
+        : '<tr><td>—</td><td><span class="brief-status skipped">not run</span></td><td>—</td><td>unknown</td><td>no</td><td>0</td><td>No live collection recorded.</td></tr>';
       const gaps = (section.gaps || []).map((gap) => `<li>${esc(gap)}</li>`).join('');
-      extra = `<table class="brief-runs"><thead><tr><th>Source</th><th>Status</th><th>Stored</th><th>Latest message</th></tr></thead><tbody>${rows}</tbody></table>
+      extra = `<table class="brief-runs"><thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Data age</th><th>Stale</th><th>Stored</th><th>Latest message</th></tr></thead><tbody>${rows}</tbody></table>
         <div class="brief-gaps"><h4>Data gaps</h4><ul>${gaps}</ul></div>`;
     }
     return `
@@ -3532,6 +4306,11 @@
     renderFeeds();
     renderDynamicRegions();
     renderWatchlist();
+    renderWatchTargets();
+    renderLiveSignalFeed();
+    renderHeaderStatus();
+    renderMapSourceChips();
+    renderTriageTimeline();
     renderDetail();
     renderLegend();
     renderLayerPanel();
@@ -3569,6 +4348,14 @@
     } else {
       state.detailMode = 'alert';
       state.nearby = null;
+    }
+    if (!state.selectedId && state.detailMode === 'alert' && alerts.length) {
+      const lead = visibleAlerts().find((alert) => alert.tier === 'multi-source') || visibleAlerts()[0];
+      if (lead) {
+        state.selectedId = lead.id;
+        const leadArea = areaForAlert(lead);
+        if (leadArea) state.selectedAreaId = leadArea.id;
+      }
     }
     if (!state.selectedAreaId || !getArea(state.selectedAreaId)) {
       const selectedAlert = getSelected();
@@ -3805,7 +4592,9 @@
   function startClock() {
     const tick = () => {
       const clock = $('#clock');
-      if (clock) clock.textContent = new Date().toISOString().slice(11, 19);
+      if (!clock) return;
+      const iso = new Date().toISOString();
+      clock.textContent = `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
     };
     tick();
     setInterval(tick, 1000);
@@ -3837,14 +4626,66 @@
     $('#source-list')?.addEventListener('change', (event) => {
       const input = event.target.closest('input[data-source]');
       if (!input) return;
-      state.sourcesOn[input.dataset.source] = input.checked;
-      const selected = getSelected();
-      if (selected && !alertVisibleBySource(selected)) state.selectedId = null;
-      renderSources();
-      renderFeeds();
-      renderLegend();
-      renderMapLayers();
-      renderDetail();
+      setSourcesEnabled([input.dataset.source], input.checked);
+    });
+    $('#watch-targets-list')?.addEventListener('click', (event) => {
+      const card = event.target.closest('[data-area-id]');
+      if (card) selectArea(card.dataset.areaId);
+    });
+    $('#live-signal-list')?.addEventListener('click', (event) => {
+      const more = event.target.closest('[data-signal-more]');
+      if (more) {
+        state.signalLimit += 10;
+        renderLiveSignalFeed();
+        return;
+      }
+      const card = event.target.closest('[data-event-id]');
+      if (card) selectAlertForEvent(card.dataset.eventId);
+    });
+    $('#left-rail')?.addEventListener('input', (event) => {
+      const input = event.target.closest('input[data-filter-scope][data-filter-field]');
+      if (!input || input.dataset.filterField !== 'q') return;
+      const kind = input.dataset.filterScope;
+      state.filters[kind].q = input.value;
+      if (kind === 'events') state.signalLimit = 5;
+      refreshFilterControls(kind);
+      renderFilterScope(kind);
+    });
+    $('#left-rail')?.addEventListener('change', (event) => {
+      const select = event.target.closest('select[data-filter-scope][data-filter-field]');
+      if (!select) return;
+      const kind = select.dataset.filterScope;
+      const field = select.dataset.filterField;
+      state.filters[kind][field] = field === 'minScore' ? Number(select.value) : select.value;
+      if (kind === 'events' && field !== 'sort') state.signalLimit = 5;
+      refreshFilterControls(kind);
+      renderFilterScope(kind);
+    });
+    $('#left-rail')?.addEventListener('click', (event) => {
+      const toggle = event.target.closest('[data-filter-toggle]');
+      if (toggle) {
+        const kind = toggle.dataset.filterToggle;
+        const f = state.filters[kind];
+        f.open = !f.open;
+        toggle.setAttribute('aria-expanded', f.open ? 'true' : 'false');
+        const panel = $(`#${kind}-filter-panel`);
+        if (panel) panel.hidden = !f.open;
+        return;
+      }
+      const reset = event.target.closest('[data-filter-reset]');
+      if (reset) resetFilterScope(reset.dataset.filterReset);
+    });
+    $('#map-source-chips')?.addEventListener('click', (event) => {
+      const chip = event.target.closest('[data-source-group]');
+      if (!chip) return;
+      const group = MAP_SOURCE_GROUPS.find((item) => item.key === chip.dataset.sourceGroup);
+      if (!group) return;
+      const ids = mapSourceGroupIds(group);
+      setSourcesEnabled(ids, !ids.some((id) => sourceOn(id)));
+    });
+    $('#triage-matrix')?.addEventListener('click', (event) => {
+      const tick = event.target.closest('[data-event-id]');
+      if (tick) selectAlertForEvent(tick.dataset.eventId);
     });
     $('#detail-content')?.addEventListener('click', (event) => {
       const incident = event.target.closest('[data-alert-id]');
@@ -3860,6 +4701,23 @@
       if (action.dataset.action === 'collect') collectLive();
       if (action.dataset.action === 'open-area') selectArea(action.dataset.areaId);
       if (action.dataset.action === 'fit-area') showAreaOnMap(action.dataset.areaId);
+      if (action.dataset.action === 'fit-lead') {
+        const alert = getSelected();
+        if (alert) renderMapFocus(alert, areaForAlert(alert));
+      }
+      if (action.dataset.action === 'copy-summary') {
+        const alert = getSelected();
+        if (!alert) return;
+        const text = `LATTICE DISCOVERY LEAD #${alert.id} — ${alert.title}\nLocation: ${alert.location_name || 'unknown'}\nWindow: ${fmtWindow(alert.window_start, alert.window_end)}\nScore: ${alert.score}/100 (${alert.tier})\nSummary: ${alert.summary}`;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text)
+            .then(() => showToast('Lead summary copied', 'success'))
+            .catch(() => showToast('Clipboard unavailable', 'warn'));
+        } else {
+          showToast('Clipboard unavailable', 'warn');
+        }
+      }
+      if (action.dataset.action === 'open-brief') setView('brief');
     });
     $('#brief-layout')?.addEventListener('click', (event) => {
       const printButton = event.target.closest('#print-brief-btn');

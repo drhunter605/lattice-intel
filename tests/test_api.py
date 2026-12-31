@@ -218,6 +218,117 @@ def test_live_ingest_normalizes_scores_and_records_data_gaps(client, monkeypatch
     assert any("No live tradecraft records" in gap for gap in live_tradecraft["gaps"])
 
 
+def test_live_source_health_includes_success_age_failure_and_stale(client, isolated_db, monkeypatch):
+    now = utcnow()
+    isolated_db.add_ingest_run(
+        "live", "firms_viirs",
+        now - timedelta(hours=3, minutes=1), now - timedelta(hours=3),
+        "ok", 1, 1, "Old FIRMS success.",
+    )
+    isolated_db.add_ingest_run(
+        "live", "firms_viirs",
+        now - timedelta(minutes=50), now - timedelta(minutes=49),
+        "error", 0, 0, "FIRMS HTTP 503 service unavailable.",
+    )
+    isolated_db.add_ingest_run(
+        "live", "usgs_quake",
+        now - timedelta(minutes=15), now - timedelta(minutes=14),
+        "empty", 0, 0, "No earthquakes in lookback.",
+    )
+    isolated_db.add_ingest_run(
+        "live", "gdelt_doc",
+        now - timedelta(hours=4, minutes=30), now - timedelta(hours=4, minutes=20),
+        "error", 0, 0, "Old GDELT failure.",
+    )
+    isolated_db.add_ingest_run(
+        "live", "gdelt_doc",
+        now - timedelta(hours=4, minutes=1), now - timedelta(hours=4),
+        "ok", 1, 1, "Old GDELT success.",
+    )
+    isolated_db.add_ingest_run(
+        "live", "nga_msi",
+        now - timedelta(minutes=30), now - timedelta(minutes=29),
+        "error", 0, 0,
+        'NGA MSI returned HTTP 503: <!DOCTYPE html> <html><head>'
+        '<style>body{color:red}</style><title>Maint</title></head><body>Down</body></html>',
+    )
+    monkeypatch.setattr(
+        "backend.ingest.CONNECTORS",
+        [
+            ("firms_viirs", lambda *_: None),
+            ("usgs_quake", lambda *_: None),
+            ("gdelt_doc", lambda *_: None),
+            ("nga_msi", lambda *_: None),
+        ],
+    )
+
+    live = client.get("/api/overview?mode=live").json()
+    sources = {source["id"]: source for source in live["sources"]}
+
+    firms = sources["firms_viirs"]
+    assert firms["latest_run"]["status"] == "error"
+    assert firms["health"]["last_success_status"] == "ok"
+    assert firms["health"]["last_success_at"] is not None
+    assert firms["health"]["data_age_seconds"] >= 3 * 3600
+    assert firms["health"]["stale"] is True
+    assert "No successful poll" in firms["health"]["stale_reason"]
+    assert firms["health"]["failure_reason"] == "FIRMS HTTP 503 service unavailable."
+    assert firms["health"]["last_failure_status"] == "error"
+
+    usgs = sources["usgs_quake"]
+    assert usgs["health"]["last_success_status"] == "empty"
+    assert usgs["health"]["data_age_seconds"] >= 14 * 60
+    assert usgs["health"]["stale"] is False
+    assert usgs["health"]["failure_reason"] == ""
+
+    gdelt = sources["gdelt_doc"]
+    assert gdelt["latest_run"]["status"] == "ok"
+    assert gdelt["health"]["stale"] is True
+    assert gdelt["health"]["data_age_seconds"] >= 4 * 3600
+    # An older failure is history, not the current failure reason.
+    assert gdelt["health"]["last_failure_status"] == "error"
+    assert gdelt["health"]["last_failure_at"] is not None
+    assert gdelt["health"]["failure_reason"] == ""
+
+    nga = sources["nga_msi"]
+    assert nga["latest_run"]["status"] == "error"
+    assert nga["health"]["failure_reason"] == "NGA MSI returned HTTP 503: Maint Down"
+    assert "<" not in nga["health"]["failure_reason"]
+    assert "color:red" not in nga["health"]["failure_reason"]
+    assert nga["health"]["stale"] is False
+
+    unused = sources["emsc_quake"]
+    assert unused["health"]["last_success_at"] is None
+    assert unused["health"]["data_age_seconds"] is None
+    assert unused["health"]["stale"] is False
+
+    gaps = live["data_gaps"]
+    assert any("NASA FIRMS" in gap and "HTTP 503" in gap and "Stale" in gap for gap in gaps)
+    assert any(gap.startswith("GDELT DOC 2.0 — stale:") for gap in gaps)
+    assert not any(gap.startswith("USGS Earthquake Catalog") for gap in gaps)
+    nga_gap = next(gap for gap in gaps if gap.startswith("NGA Maritime Safety Information"))
+    assert "Maint Down" in nga_gap
+    assert "<!DOCTYPE" not in nga_gap and "<html" not in nga_gap
+    assert "color:red" not in nga_gap
+    stale_firms = next(gap for gap in gaps if gap.startswith("NASA FIRMS"))
+    assert "last success" in stale_firms and "Z)" not in stale_firms
+    stale_gdelt = next(gap for gap in gaps if gap.startswith("GDELT DOC 2.0"))
+    assert "last success" in stale_gdelt and "Z)" not in stale_gdelt
+
+    brief = client.get("/api/brief?mode=live").json()
+    health_section = next(section for section in brief["sections"] if section["id"] == "health")
+    brief_firms = next(run for run in health_section["runs"] if run["source"] == "firms_viirs")
+    assert brief_firms["stale"] is True
+    assert brief_firms["data_age_seconds"] is not None
+    assert "Last success" in brief["markdown"]
+    assert "| NASA FIRMS | error |" in brief["markdown"]
+    assert "| stale |" in brief["markdown"]
+    assert "| NGA Maritime Safety Information | error |" in brief["markdown"]
+    assert "Maint Down" in brief["markdown"]
+    assert "<!DOCTYPE" not in brief["markdown"] and "<html" not in brief["markdown"]
+    assert "color:red" not in brief["markdown"]
+
+
 def test_demo_tradecraft_endpoint(client):
     response = client.get("/api/tradecraft?mode=demo")
     assert response.status_code == 200
