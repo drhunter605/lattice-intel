@@ -391,3 +391,57 @@ def test_ingest_rejects_overlapping_run(client, isolated_db):
         main_module._ingest_lock.release()
     assert response.status_code == 409
     assert "already running" in response.json()["detail"]
+
+
+def test_background_ingest_job_reports_progress_and_finishes(client, isolated_db, monkeypatch):
+    import time as _time
+
+    def fake_empty(_client, _now):
+        _time.sleep(0.05)
+        return ConnectorResult(status="empty", fetched=0, message="No events in test.")
+
+    monkeypatch.setattr(
+        "backend.ingest.CONNECTORS",
+        [("usgs_quake", fake_empty), ("ioda", fake_empty)],
+    )
+    monkeypatch.setattr(
+        "backend.ingest.run_part7_analysis",
+        lambda dataset, now: {"promoted_alerts": [], "suppressed_alerts": []},
+    )
+    monkeypatch.setattr(
+        "backend.ingest.run_part8_analysis",
+        lambda dataset, now: {"promoted_alerts": [], "suppressed_alerts": []},
+    )
+    monkeypatch.setattr(
+        "backend.ingest.run_part9_analysis",
+        lambda dataset, now: {"promoted_alerts": [], "suppressed_alerts": []},
+    )
+    started = client.post("/api/ingest/start")
+    assert started.status_code == 200
+    assert started.json()["job"]["status"] in ("running", "done")
+    status = started.json()["job"]
+    deadline = _time.time() + 10
+    while _time.time() < deadline and status["status"] == "running":
+        _time.sleep(0.05)
+        status = client.get("/api/ingest/status").json()["job"]
+    assert status["status"] == "done"
+    assert status["done"] == 2
+    assert status["total"] == 2
+    assert len(status["summary"]["connectors"]) == 2
+
+
+def test_optional_password_gate(client, isolated_db, monkeypatch):
+    import base64
+
+    monkeypatch.setenv("LATTICE_ACCESS_PASSWORD", "open-sesame")
+    assert client.get("/api/overview?mode=live").status_code == 401
+    assert client.get("/").status_code == 401
+    assert client.get("/api/health").status_code == 200
+    good = base64.b64encode(b"lattice:open-sesame").decode("ascii")
+    assert client.get(
+        "/api/overview?mode=live", headers={"Authorization": f"Basic {good}"}
+    ).status_code == 200
+    bad = base64.b64encode(b"lattice:wrong").decode("ascii")
+    assert client.get(
+        "/api/overview?mode=live", headers={"Authorization": f"Basic {bad}"}
+    ).status_code == 401

@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from typing import Any, Callable
 
@@ -184,7 +184,23 @@ def _fetch_connector(
     return source, started, finished, result
 
 
-def run_live_ingest() -> dict[str, Any]:
+def _notify_progress(
+    progress: Callable[[int, int, str], None] | None,
+    done: int,
+    total: int,
+    source: str,
+) -> None:
+    if progress is None:
+        return
+    try:
+        progress(done, total, source)
+    except Exception:
+        pass
+
+
+def run_live_ingest(
+    progress: Callable[[int, int, str], None] | None = None,
+) -> dict[str, Any]:
     """Poll all wired connectors, store normalized events, rebuild live alerts."""
     init_db()
     now = utcnow()
@@ -194,22 +210,33 @@ def run_live_ingest() -> dict[str, Any]:
     context_logged = 0
     with HttpClient() as client:
         connectors = list(CONNECTORS)
-        workers = _fetch_workers(len(connectors))
+        total = len(connectors)
+        workers = _fetch_workers(total)
+        _notify_progress(progress, 0, total, "")
+        completed = 0
         if workers > 1:
+            indexed: list[tuple[str, datetime, datetime, ConnectorResult] | None] = [
+                None
+            ] * total
             with ThreadPoolExecutor(
                 max_workers=workers, thread_name_prefix="lattice-fetch"
             ) as pool:
-                fetched = list(
-                    pool.map(
-                        lambda item: _fetch_connector(item[0], item[1], client, now),
-                        connectors,
-                    )
-                )
+                future_map = {
+                    pool.submit(_fetch_connector, source, fetch, client, now): index
+                    for index, (source, fetch) in enumerate(connectors)
+                }
+                for future in as_completed(future_map):
+                    index = future_map[future]
+                    indexed[index] = future.result()
+                    completed += 1
+                    _notify_progress(progress, completed, total, connectors[index][0])
+            fetched = [item for item in indexed if item is not None]
         else:
-            fetched = [
-                _fetch_connector(source, fetch, client, now)
-                for source, fetch in connectors
-            ]
+            fetched = []
+            for source, fetch in connectors:
+                fetched.append(_fetch_connector(source, fetch, client, now))
+                completed += 1
+                _notify_progress(progress, completed, total, source)
         for source, started, finished, result in fetched:
             stored = 0
             if (

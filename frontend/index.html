@@ -9,7 +9,7 @@
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/fonts.css">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="/styles.css?v=202612313">
+  <link rel="stylesheet" href="/styles.css?v=202612314">
 </head>
 <body>
   <div class="app-shell" id="app">
@@ -76,6 +76,11 @@
         <span id="notice-text">Loading dataset…</span>
       </div>
       <div class="notice-right" id="notice-right"></div>
+    </div>
+
+    <div class="changes-banner" id="changes-banner" role="status" hidden>
+      <span class="changes-text" id="changes-text"></span>
+      <button class="changes-close" id="changes-close" type="button" aria-label="Dismiss changes summary">×</button>
     </div>
 
     <main class="workspace" id="workspace">
@@ -243,6 +248,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
-  <script src="/app.js?v=20261231"></script>
+  <script src="/app.js?v=20261232"></script>
 </body>
 </html>
