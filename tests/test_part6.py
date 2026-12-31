@@ -298,6 +298,29 @@ def test_retry_after_is_honored_and_success_does_not_trip_circuit(isolated_db):
     assert usage["circuit_open_until"] is None
 
 
+def test_long_retry_after_is_capped_and_opens_circuit_without_sleeping(isolated_db):
+    clock = Clock()
+    delays: list[float] = []
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(429, text="slow down", headers={"Retry-After": "3600"})
+
+    client = make_client(handler, clock, sleep_fn=delays.append)
+    response = client.fetch_with_guard("eia_v2", "https://example.test/eia", {"x": 3}, 1800)
+    assert response.status_code == 429
+    assert response.error == "circuit_open"
+    assert response.attempts == 1
+    assert response.retry_delays == []
+    assert delays == []
+    assert len(calls) == 1
+    assert response.circuit_open_until is not None
+    health = db.get_ingest_health("eia_v2")
+    assert health["status"] == "circuit_open"
+    assert "wait cap" in (health["last_error"] or "")
+
+
 def test_exponential_backoff_jitter_opens_circuit_and_recovers_after_cooldown(isolated_db):
     clock = Clock()
     delays: list[float] = []

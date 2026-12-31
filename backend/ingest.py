@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import html
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any, Callable
 
@@ -156,6 +158,32 @@ def _rebuild_alerts(
     return alerts
 
 
+def _fetch_workers(connector_count: int) -> int:
+    try:
+        configured = int(os.getenv("LATTICE_FETCH_WORKERS", "6"))
+    except ValueError:
+        configured = 6
+    return max(1, min(configured, max(1, connector_count)))
+
+
+def _fetch_connector(
+    source: str,
+    fetch: Callable[[HttpClient, datetime], ConnectorResult],
+    client: HttpClient,
+    now: datetime,
+) -> tuple[str, datetime, datetime, ConnectorResult]:
+    started = utcnow()
+    try:
+        result = fetch(client, now)
+    except Exception as exc:  # one broken feed must not stop the job
+        result = ConnectorResult(
+            status="error",
+            message=f"{type(exc).__name__}: {str(exc)[:240]}",
+        )
+    finished = utcnow()
+    return source, started, finished, result
+
+
 def run_live_ingest() -> dict[str, Any]:
     """Poll all wired connectors, store normalized events, rebuild live alerts."""
     init_db()
@@ -165,16 +193,24 @@ def run_live_ingest() -> dict[str, Any]:
     radar_logged = 0
     context_logged = 0
     with HttpClient() as client:
-        for source, fetch in CONNECTORS:
-            started = utcnow()
-            try:
-                result = fetch(client, now)
-            except Exception as exc:  # one broken feed must not stop the job
-                result = ConnectorResult(
-                    status="error",
-                    message=f"{type(exc).__name__}: {str(exc)[:240]}",
+        connectors = list(CONNECTORS)
+        workers = _fetch_workers(len(connectors))
+        if workers > 1:
+            with ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix="lattice-fetch"
+            ) as pool:
+                fetched = list(
+                    pool.map(
+                        lambda item: _fetch_connector(item[0], item[1], client, now),
+                        connectors,
+                    )
                 )
-            finished = utcnow()
+        else:
+            fetched = [
+                _fetch_connector(source, fetch, client, now)
+                for source, fetch in connectors
+            ]
+        for source, started, finished, result in fetched:
             stored = 0
             if (
                 result.status == "ok"

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
 import time
 from dataclasses import dataclass, field
@@ -50,6 +51,10 @@ from .part6_config import (
 
 USER_AGENT = "LATTICE-OSINT/0.6 (public-data research prototype)"
 UTC = timezone.utc
+# Never sleep longer than this between retries. A provider can ask for a wait
+# of many minutes (for example a shared IP at its hourly cap); fail that feed
+# and let the breaker pause it instead of holding the collection open.
+MAX_RETRY_WAIT_SECONDS = float(os.getenv("LATTICE_MAX_RETRY_WAIT_SECONDS", "30"))
 
 
 class RateLimitConfigError(RuntimeError):
@@ -642,24 +647,28 @@ class HttpClient:
                     api_usage_mark_429(canonical, now, window_start)
                     self._log_health(canonical, now, last_429_at=now)
 
-                if attempts <= max_retries:
-                    retry_after = parse_retry_after(
-                        response_headers.get("retry-after"), now
-                    )
+                retry_after = parse_retry_after(
+                    response_headers.get("retry-after"), now
+                )
+                wait_too_long = (
+                    retry_after is not None and retry_after > MAX_RETRY_WAIT_SECONDS
+                )
+
+                if attempts <= max_retries and not wait_too_long:
                     if retry_after is not None:
                         delay = retry_after
-                        last_retry_after = retry_after
                     else:
                         delay = retry_base * (2 ** (attempts - 1)) + self._jitter(
                             retry_base
                         )
-                        last_retry_after = None
+                    last_retry_after = retry_after
                     retry_delays.append(round(delay, 6))
                     self._sleep(delay)
                     now = self._now()
                     continue
 
-                # Retries exhausted: trip one breaker for this provider.
+                # Retries exhausted (or the provider asked to wait too long):
+                # trip one breaker for this provider.
                 circuit_until = now + timedelta(seconds=cooldown_seconds)
                 api_usage_set_circuit(canonical, circuit_until, window_start)
                 detail_text = content.decode("utf-8", errors="replace").strip()[:240]
@@ -667,6 +676,11 @@ class HttpClient:
                     f"{canonical}: HTTP {status_code} after {attempts} attempt(s) "
                     f"({attempts - 1} retries); circuit open until {to_iso(circuit_until)}."
                 )
+                if wait_too_long:
+                    error_message += (
+                        f" Retry-After {int(retry_after)}s is over the "
+                        f"{int(MAX_RETRY_WAIT_SECONDS)}s wait cap."
+                    )
                 if detail_text:
                     error_message += f" {detail_text}"
                 guard_state_mark(
