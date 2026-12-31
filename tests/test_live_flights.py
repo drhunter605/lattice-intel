@@ -147,6 +147,22 @@ def test_flight_normalizers_skip_civilian_payloads():
     assert scanned == 1 and events == []
 
 
+class PausedResponse(FakeResponse):
+    def __init__(self):
+        super().__init__(503, None, text="circuit open")
+        self.error = "circuit_open"
+        self.circuit_open_until = "2026-12-30T01:30:00Z"
+
+
+def test_multi_zone_flight_connector_stops_when_guard_pauses_provider():
+    client = FakeClient([PausedResponse()])
+    result = fetch_opensky_flights(client, NOW)
+    assert result.status == "error"
+    assert len(client.calls) == 1
+    assert "paused by local rate guard" in result.message
+    assert "HTTP 503" not in result.message
+
+
 def test_emsc_204_and_empty_body_are_empty_not_error():
     client = FakeClient([FakeResponse(204, None, text="")])
     result = fetch_emsc(client, NOW)

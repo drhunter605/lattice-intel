@@ -15,7 +15,7 @@ import httpx
 
 from ..http_guard import HttpClient
 from ..normalize import to_iso, utcnow
-from .base import ConnectorResult
+from .base import ConnectorResult, guard_pause_reason
 from .faa_tfr import classify_notice
 
 NGA_MSI_ENDPOINT = "https://msi.nga.mil/api/publications/broadcast-warn"
@@ -132,6 +132,9 @@ def fetch_nga_msi(client: HttpClient, now: datetime | None = None) -> ConnectorR
             message=f"NGA MSI request failed: {type(exc).__name__}: {exc}",
         )
     if response.status_code >= 400:
+        pause = guard_pause_reason(response) if response.status_code == 503 else ""
+        if pause:
+            return ConnectorResult(status="error", message=f"NGA MSI {pause}.")
         detail = " ".join(response.text.split())[:120]
         return ConnectorResult(
             status="error",
