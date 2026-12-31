@@ -16,6 +16,7 @@
     selectedId: null,
     selectedAreaId: null,
     detailMode: 'alert',
+    pinnedEventId: null,
     regions: [],
     primaryRegionId: null,
     loading: true,
@@ -157,6 +158,17 @@
   function catLabel(category) {
     return state.data?.category_meta?.[category]?.label || category || 'Signal';
   }
+  function catShape(category) {
+    return {
+      thermal: 'diamond',
+      seismic: 'triangle',
+      news: 'square',
+      outage: 'cross',
+      maritime: 'hexagon',
+      air: 'plane',
+      other: 'circle',
+    }[category] || 'circle';
+  }
   function shortSourceName(name) {
     const n = String(name || '');
     if (n.startsWith('NASA FIRMS')) return 'FIRMS';
@@ -190,6 +202,7 @@
     state.selectedId = null;
     state.selectedAreaId = null;
     state.nearby = null;
+    state.pinnedEventId = null;
     state.detailMode = 'alert';
   }
   function regionAreas() {
@@ -419,6 +432,7 @@
       const target = event && event.originalEvent && event.originalEvent.target;
       if (target && target.closest && target.closest('.area-shape, .leaflet-interactive')) return;
       if (!event || !event.latlng) return;
+      state.pinnedEventId = null;
       probeNearby(event.latlng.lat, event.latlng.lng);
     });
   }
@@ -572,23 +586,38 @@
     visibleEvents().forEach((event) => {
       if (event.location_precision !== 'point' || event.lat == null || event.lon == null) return;
       const isEvidence = evidenceIds.has(event.id);
-      const markerClass = ['evt-marker', isEvidence ? 'is-evidence' : ''].join(' ').trim();
+      const isPinned = state.pinnedEventId === event.id;
+      const shape = catShape(event.category);
+      const color = catColor(event.category);
+      const markerClass = ['evt-marker', isEvidence ? 'is-evidence' : '', isPinned ? 'is-pinned' : ''].join(' ').trim();
       const marker = L.marker([event.lat, event.lon], {
         icon: L.divIcon({
           className: 'evt-icon',
-          html: `<div class="evt-icon-inner"><div class="${markerClass}" style="--cat:${catColor(event.category)}"></div></div>`,
+          html: `<div class="evt-icon-inner"><div class="${markerClass}" data-shape="${shape}" style="--cat:${color}"></div></div>`,
           iconSize: [20, 20],
           iconAnchor: [10, 10],
         }),
         keyboard: true,
-        title: event.title,
-        zIndexOffset: isEvidence ? 300 : 0,
+        title: `${catLabel(event.category)} · ${event.title}`,
+        zIndexOffset: isPinned ? 600 : (isEvidence ? 300 : 0),
       });
-      marker.on('click', (e) => { if (e && e.originalEvent) L.DomEvent.stopPropagation(e.originalEvent); selectAlertForEvent(event.id); });
-      marker.bindTooltip(
-        `<b>${esc(shortSourceName(event.source_name))}</b> · ${esc(catLabel(event.category))}<br>${esc(event.title)}<br>${humanizeAge(event.freshness_seconds)}`,
-        { className: 'lattice-tooltip', direction: 'top', offset: [0, -10], opacity: 1 }
-      );
+      marker.on('click', (e) => {
+        if (e && e.originalEvent) L.DomEvent.stopPropagation(e.originalEvent);
+        selectAlertForEvent(event.id);
+        state.pinnedEventId = event.id;
+        renderMapLayers();
+      });
+      if (isPinned) {
+        marker.bindTooltip(
+          `<div class="pin-label" style="--cat:${color}"><span class="pin-head"><i class="legend-dot" data-shape="${shape}" style="--cat:${color}"></i><b>${esc(catLabel(event.category))}</b> · ${esc(shortSourceName(event.source_name))}</span><em>${esc(event.title)}</em><span class="pin-meta">${esc(humanizeAge(event.freshness_seconds))} · tap map to close</span></div>`,
+          { permanent: true, direction: 'auto', offset: [0, -12], opacity: 1, className: 'lattice-tooltip lattice-pin-tooltip', interactive: false }
+        );
+      } else {
+        marker.bindTooltip(
+          `<b>${esc(shortSourceName(event.source_name))}</b> · ${esc(catLabel(event.category))}<br>${esc(event.title)}<br>${humanizeAge(event.freshness_seconds)}`,
+          { className: 'lattice-tooltip', direction: 'top', offset: [0, -10], opacity: 1 }
+        );
+      }
       marker.addTo(mapGroups.raw);
     });
 
@@ -675,6 +704,7 @@
     state.selectedAreaId = area.id;
     state.selectedId = null;
     state.nearby = null;
+    state.pinnedEventId = null;
     state.detailMode = 'area';
     markSelectedCard(null);
     renderDetail();
@@ -692,6 +722,7 @@
     if (!alert) return;
     state.selectedId = alertId;
     state.nearby = null;
+    state.pinnedEventId = null;
     state.detailMode = 'alert';
     const area = areaForAlert(alert);
     if (area) state.selectedAreaId = area.id;
@@ -1669,7 +1700,7 @@
     const items = [];
     if (data.alerts.some(alertVisibleBySource)) items.push('<span class="legend-item"><i class="legend-ring"></i>Corroborated alert</span>');
     ordered.forEach((category) => {
-      items.push(`<span class="legend-item"><i class="legend-dot" style="--cat:${catColor(category)}"></i>${esc(catLabel(category))}</span>`);
+      items.push(`<span class="legend-item"><i class="legend-dot" data-shape="${catShape(category)}" style="--cat:${catColor(category)}"></i>${esc(catLabel(category))}</span>`);
     });
     if (!items.length) items.push('<span class="legend-item" style="color:var(--faint)">No point telemetry in view</span>');
     $('#legend-items').innerHTML = items.join('');
