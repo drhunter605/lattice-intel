@@ -3,6 +3,11 @@
   'use strict';
 
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const FILTER_DEFAULTS = {
+    leads: { q: '', time: 'all', source: 'all', category: 'all', minScore: 0, sort: 'score-desc', open: false },
+    events: { q: '', time: 'all', source: 'all', category: 'all', minScore: 0, sort: 'time-desc', open: false },
+    targets: { q: '', time: 'all', source: 'all', category: 'all', minScore: 0, sort: 'default', open: false },
+  };
 
   const state = {
     mode: 'live',
@@ -57,6 +62,12 @@
     layers: { alerts: true, aoi: true, places: true },
     sourcesOn: {},
     anomalyFilter: 'all',
+    filters: {
+      leads: { ...FILTER_DEFAULTS.leads },
+      events: { ...FILTER_DEFAULTS.events },
+      targets: { ...FILTER_DEFAULTS.targets },
+    },
+    signalLimit: 5,
     nearby: null,
     exposureCache: {},
     layerPanelOpen: false,
@@ -871,26 +882,332 @@
     }
   }
 
+  // ---------- search and filters ----------
+  const FILTER_TIME_OPTIONS = [
+    ['all', 'Any time'],
+    ['1h', 'Last 1 h'],
+    ['6h', 'Last 6 h'],
+    ['24h', 'Last 24 h'],
+    ['7d', 'Last 7 days'],
+  ];
+  const FILTER_TIME_MS = { '1h': 3600000, '6h': 21600000, '24h': 86400000, '7d': 604800000 };
+  const FILTER_SCORE_OPTIONS = [[0, 'Any score'], [25, '25+'], [50, '50+'], [60, '60+'], [70, '70+']];
+  const FILTER_SORTS = {
+    leads: [['score-desc', 'Score: high to low'], ['score-asc', 'Score: low to high'], ['time-desc', 'Newest first'], ['time-asc', 'Oldest first'], ['title-asc', 'Title A–Z']],
+    events: [['time-desc', 'Newest first'], ['time-asc', 'Oldest first'], ['source-asc', 'Source A–Z'], ['title-asc', 'Title A–Z']],
+    targets: [['default', 'Default order'], ['score-desc', 'Score: high to low'], ['score-asc', 'Score: low to high'], ['time-desc', 'Latest activity'], ['name-asc', 'Name A–Z']],
+  };
+  const FILTER_PLACEHOLDERS = { leads: 'Search leads…', events: 'Search events…', targets: 'Search targets…' };
+
+  function validTimeMs(value) {
+    if (value == null || value === '') return null;
+    const ms = new Date(value).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  function joinSearchText(...values) {
+    const out = [];
+    const walk = (value) => {
+      if (value == null || value === '') return;
+      if (Array.isArray(value)) { value.forEach(walk); return; }
+      if (typeof value === 'object') { Object.values(value).forEach(walk); return; }
+      out.push(String(value));
+    };
+    values.forEach(walk);
+    return out.join(' ');
+  }
+
+  function textMatch(query, text) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return true;
+    const hay = String(text || '').toLowerCase();
+    return q.split(/\s+/).every((term) => hay.includes(term));
+  }
+
+  function timeMatch(value, range) {
+    if (!range || range === 'all') return true;
+    const span = FILTER_TIME_MS[range];
+    if (!span) return true;
+    const ms = validTimeMs(value);
+    return ms != null && ms >= Date.now() - span;
+  }
+
+  function optionMatch(selected, values) {
+    if (!selected || selected === 'all') return true;
+    const list = values instanceof Set ? values : (Array.isArray(values) ? values : [values]);
+    return Array.from(list).includes(selected);
+  }
+
+  function scoreMatch(score, minimum) {
+    const min = Number(minimum) || 0;
+    return min <= 0 || (Number(score) || 0) >= min;
+  }
+
+  function maxIsoTime(...values) {
+    let best = null;
+    let bestMs = -Infinity;
+    values.flat(Infinity).forEach((value) => {
+      const ms = validTimeMs(value);
+      if (ms != null && ms > bestMs) { bestMs = ms; best = value; }
+    });
+    return best;
+  }
+
+  function sourceNameMap() {
+    const names = new Map();
+    (state.data?.sources || []).forEach((source) => { if (source.id) names.set(source.id, source.name || source.id); });
+    (state.data?.events || []).forEach((event) => {
+      if (event.source && !names.has(event.source)) names.set(event.source, event.source_name || event.source);
+    });
+    allAlerts().forEach((alert) => (alert.sources || []).forEach((id, index) => {
+      if (id && alert.source_names && alert.source_names[index] && !names.has(id)) names.set(id, alert.source_names[index]);
+    }));
+    return names;
+  }
+
+  function targetFacets(area) {
+    const events = targetEvents(area);
+    const incidents = areaIncidents(area);
+    const sources = new Set();
+    const categories = new Set((area.categories || []).filter(Boolean));
+    incidents.forEach((alert) => {
+      alertSourceIds(alert).forEach((id) => sources.add(id));
+      (alert.categories || []).forEach((cat) => { if (cat) categories.add(cat); });
+      if (alert.primary_category) categories.add(alert.primary_category);
+    });
+    events.forEach((event) => {
+      if (event.source) sources.add(event.source);
+      if (event.category) categories.add(event.category);
+    });
+    const rawScore = area.score;
+    const score = rawScore != null && rawScore !== '' && Number.isFinite(Number(rawScore))
+      ? Number(rawScore)
+      : incidents.reduce((best, alert) => Math.max(best, Number(alert.score) || 0), 0);
+    const time = maxIsoTime(
+      incidents.flatMap((alert) => [alert.window_end, alert.window_start]),
+      events.map((event) => event.observed_at)
+    );
+    return { events, incidents, sources, categories, score, time };
+  }
+
+  function watchTargetData() {
+    const names = sourceNameMap();
+    return watchTargets().map((area, index) => {
+      const facets = targetFacets(area);
+      const search = joinSearchText(
+        areaLabel(area), area.name, area.aoi_name, area.intent, area.question,
+        area.kind === 'dynamic' ? 'automatic region' : 'hot zone',
+        area.metrics?.hazard_labels || [],
+        (area.places || []).map((place) => place.name),
+        Array.from(facets.sources).map((id) => names.get(id) || id),
+        Array.from(facets.categories).map((cat) => `${cat} ${catLabel(cat)}`)
+      );
+      return { area, index, facets, search };
+    });
+  }
+
+  function filterOptionsFor(kind) {
+    const names = sourceNameMap();
+    const sources = new Set();
+    const categories = new Set();
+    if (kind === 'leads') {
+      visibleAlerts().forEach((alert) => {
+        alertSourceIds(alert).forEach((id) => sources.add(id));
+        (alert.categories || []).forEach((cat) => { if (cat) categories.add(cat); });
+        if (alert.primary_category) categories.add(alert.primary_category);
+      });
+    } else if (kind === 'events') {
+      visibleEvents().forEach((event) => {
+        if (!event.observed_at) return;
+        if (event.source) sources.add(event.source);
+        if (event.category) categories.add(event.category);
+      });
+    } else {
+      watchTargets().forEach((area) => {
+        const facets = targetFacets(area);
+        facets.sources.forEach((id) => sources.add(id));
+        facets.categories.forEach((cat) => categories.add(cat));
+      });
+    }
+    return {
+      sources: Array.from(sources).filter(Boolean).map((id) => ({ id, label: names.get(id) || id }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+      categories: Array.from(categories).filter(Boolean).map((id) => ({ id, label: catLabel(id) }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    };
+  }
+
+  function activePanelFilterCount(kind) {
+    const f = state.filters[kind];
+    const d = FILTER_DEFAULTS[kind];
+    let count = 0;
+    if (f.time !== d.time) count += 1;
+    if (f.source !== d.source) count += 1;
+    if (f.category !== d.category) count += 1;
+    if (kind !== 'events' && Number(f.minScore || 0) !== Number(d.minScore || 0)) count += 1;
+    return count;
+  }
+
+  function scopeFiltersActive(kind) {
+    return Boolean(String(state.filters[kind].q || '').trim()) || activePanelFilterCount(kind) > 0;
+  }
+
+  function filterResetDisabled(kind) {
+    const f = state.filters[kind];
+    const d = FILTER_DEFAULTS[kind];
+    return !scopeFiltersActive(kind) && f.sort === d.sort;
+  }
+
+  function filterControlsHtml(kind, options) {
+    const f = state.filters[kind];
+    const panelId = `${kind}-filter-panel`;
+    const activeCount = activePanelFilterCount(kind);
+    const selectOptions = (items, selected) => items.map(([value, label]) =>
+      `<option value="${esc(value)}"${String(selected) === String(value) ? ' selected' : ''}>${esc(label)}</option>`
+    ).join('');
+    const sourceOptions = [['all', 'All sources'], ...options.sources.map((item) => [item.id, item.label])];
+    const categoryOptions = [['all', 'All categories'], ...options.categories.map((item) => [item.id, item.label])];
+    const scoreField = kind === 'events' ? '' : `<label class="filter-field"><span>Min score</span><select data-filter-scope="${kind}" data-filter-field="minScore">${selectOptions(FILTER_SCORE_OPTIONS, f.minScore)}</select></label>`;
+    return `<div class="filter-bar">
+      <div class="filter-search-wrap${f.q ? ' has-value' : ''}">
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.2" stroke="currentColor" stroke-width="1.3"/><path d="m10.2 10.2 3 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        <input class="filter-search" type="search" data-filter-scope="${kind}" data-filter-field="q" value="${esc(f.q)}" placeholder="${esc(FILTER_PLACEHOLDERS[kind])}" aria-label="${esc(FILTER_PLACEHOLDERS[kind].replace('…', ''))}">
+      </div>
+      <button class="filter-toggle${activeCount ? ' has-filters' : ''}" type="button" data-filter-toggle="${kind}" aria-expanded="${f.open ? 'true' : 'false'}" aria-controls="${panelId}" title="Toggle filters">Filters<span class="filter-count"${activeCount ? '' : ' hidden'}>${activeCount}</span></button>
+    </div>
+    <div class="filter-panel" id="${panelId}"${f.open ? '' : ' hidden'}>
+      <div class="filter-grid">
+        <label class="filter-field"><span>Time range</span><select data-filter-scope="${kind}" data-filter-field="time">${selectOptions(FILTER_TIME_OPTIONS, f.time)}</select></label>
+        <label class="filter-field"><span>Source</span><select data-filter-scope="${kind}" data-filter-field="source">${selectOptions(sourceOptions, f.source)}</select></label>
+        <label class="filter-field"><span>Category</span><select data-filter-scope="${kind}" data-filter-field="category">${selectOptions(categoryOptions, f.category)}</select></label>
+        ${scoreField}
+        <label class="filter-field filter-field-sort"><span>Sort order</span><select data-filter-scope="${kind}" data-filter-field="sort">${selectOptions(FILTER_SORTS[kind], f.sort)}</select></label>
+      </div>
+      <div class="filter-panel-foot"><button class="filter-reset" type="button" data-filter-reset="${kind}"${filterResetDisabled(kind) ? ' disabled' : ''}>Reset filters</button></div>
+    </div>`;
+  }
+
+  function syncFilterControls(kind) {
+    if (!state.data) return;
+    const host = $(`#${kind}-filter-controls`);
+    if (!host) return;
+    const options = filterOptionsFor(kind);
+    const f = state.filters[kind];
+    if (f.source !== 'all' && !options.sources.some((item) => item.id === f.source)) f.source = 'all';
+    if (f.category !== 'all' && !options.categories.some((item) => item.id === f.category)) f.category = 'all';
+    const sig = JSON.stringify(options);
+    if (host.dataset.filterSig === sig) return;
+    host.innerHTML = filterControlsHtml(kind, options);
+    host.dataset.filterSig = sig;
+  }
+
+  function refreshFilterControls(kind) {
+    const count = activePanelFilterCount(kind);
+    const toggle = $(`[data-filter-toggle="${kind}"]`);
+    if (toggle) {
+      toggle.classList.toggle('has-filters', count > 0);
+      const badge = $('.filter-count', toggle);
+      if (badge) { badge.textContent = String(count); badge.hidden = count === 0; }
+    }
+    const reset = $(`[data-filter-reset="${kind}"]`);
+    if (reset) reset.disabled = filterResetDisabled(kind);
+    const search = $(`input[data-filter-scope="${kind}"][data-filter-field="q"]`);
+    if (search) search.closest('.filter-search-wrap')?.classList.toggle('has-value', Boolean(search.value.trim()));
+  }
+
+  function leadTime(alert) {
+    return maxIsoTime(alert.window_end, alert.window_start, alert.created_at);
+  }
+
+  function leadSearchText(alert) {
+    return joinSearchText(
+      alert.title, alert.summary, alert.location_name, alert.id, alert.tier,
+      alert.primary_category, alert.categories, alert.sources, alert.source_names,
+      alert.rationale, alert.region_id
+    );
+  }
+
+  function eventSearchText(event) {
+    return joinSearchText(
+      event.title, event.summary, event.location_name, event.source, event.source_name,
+      event.category, catLabel(event.category), event.id
+    );
+  }
+
+  function sortLeadRows(rows, sort) {
+    const list = rows.slice();
+    const time = (alert) => validTimeMs(leadTime(alert)) || 0;
+    if (sort === 'score-asc') return list.sort((a, b) => ((Number(a.score) || 0) - (Number(b.score) || 0)) || (time(b) - time(a)));
+    if (sort === 'time-desc') return list.sort((a, b) => (time(b) - time(a)) || ((Number(b.score) || 0) - (Number(a.score) || 0)));
+    if (sort === 'time-asc') return list.sort((a, b) => (time(a) - time(b)) || ((Number(b.score) || 0) - (Number(a.score) || 0)));
+    if (sort === 'title-asc') return list.sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+    return list.sort((a, b) => ((Number(b.score) || 0) - (Number(a.score) || 0)) || (time(b) - time(a)));
+  }
+
+  function sortEventRows(rows, sort) {
+    const list = rows.slice();
+    const time = (event) => validTimeMs(event.observed_at) || 0;
+    if (sort === 'time-asc') return list.sort((a, b) => time(a) - time(b));
+    if (sort === 'source-asc') return list.sort((a, b) => `${a.source_name || a.source || ''}`.localeCompare(`${b.source_name || b.source || ''}`) || time(b) - time(a));
+    if (sort === 'title-asc') return list.sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+    return list.sort((a, b) => time(b) - time(a));
+  }
+
+  function sortTargetRows(rows, sort) {
+    const list = rows.slice();
+    if (sort === 'score-desc') return list.sort((a, b) => (b.facets.score - a.facets.score) || (a.index - b.index));
+    if (sort === 'score-asc') return list.sort((a, b) => (a.facets.score - b.facets.score) || (a.index - b.index));
+    if (sort === 'time-desc') return list.sort((a, b) => ((validTimeMs(b.facets.time) || 0) - (validTimeMs(a.facets.time) || 0)) || (a.index - b.index));
+    if (sort === 'name-asc') return list.sort((a, b) => areaLabel(a.area).localeCompare(areaLabel(b.area)) || (a.index - b.index));
+    return list.sort((a, b) => a.index - b.index);
+  }
+
+  function renderFilterScope(kind) {
+    if (kind === 'leads') renderFeeds();
+    else if (kind === 'events') renderLiveSignalFeed();
+    else if (kind === 'targets') renderWatchTargets();
+  }
+
+  function resetFilterScope(kind) {
+    const open = state.filters[kind].open;
+    state.filters[kind] = { ...FILTER_DEFAULTS[kind], open };
+    if (kind === 'events') state.signalLimit = 5;
+    const host = $(`#${kind}-filter-controls`);
+    if (host) host.dataset.filterSig = '';
+    renderFilterScope(kind);
+  }
+
   function renderFeeds() {
+    syncFilterControls('leads');
     const data = state.data;
+    const f = state.filters.leads;
     const all = visibleAlerts();
     const multi = all.filter((alert) => alert.tier === 'multi-source');
     const signals = all.filter((alert) => alert.tier !== 'multi-source');
     const filter = state.anomalyFilter;
-    const shown = filter === 'multi' ? multi : filter === 'unconfirmed' ? signals : [...multi, ...signals];
-    $('#anomaly-count').textContent = String(shown.length);
+    const tierShown = filter === 'multi' ? multi : filter === 'unconfirmed' ? signals : [...multi, ...signals];
+    const shown = sortLeadRows(tierShown.filter((alert) =>
+      textMatch(f.q, leadSearchText(alert))
+      && timeMatch(leadTime(alert), f.time)
+      && optionMatch(f.source, alertSourceIds(alert))
+      && optionMatch(f.category, [...(alert.categories || []), alert.primary_category])
+      && scoreMatch(alert.score, f.minScore)
+    ), f.sort);
+    const active = scopeFiltersActive('leads');
+    $('#anomaly-count').textContent = active ? `${shown.length}/${all.length}` : String(shown.length);
     $$('#anomaly-filters .filter-chip').forEach((chip) => {
-      const active = chip.dataset.anomalyFilter === filter;
-      chip.classList.toggle('is-active', active);
-      chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+      const chipActive = chip.dataset.anomalyFilter === filter;
+      chip.classList.toggle('is-active', chipActive);
+      chip.setAttribute('aria-pressed', chipActive ? 'true' : 'false');
     });
     if (!shown.length) {
-      const body = all.length
-        ? 'No anomaly matches this tier filter. Pick another filter or turn on more data sources.'
-        : (data.mode === 'live'
-          ? 'No cluster of two or more independent feeds met the rule in the last 24 h. Check the data sources for gaps.'
-          : 'No cluster of two or more independent feeds met the rule in the last 24 h.');
-      $('#anomaly-list').innerHTML = emptyFeedHtml('No anomalies in view', body);
+      let body;
+      if (active) body = 'No leads match the current search or filters. Change or reset them.';
+      else if (all.length) body = 'No anomaly matches this tier filter. Pick another filter or turn on more data sources.';
+      else body = data.mode === 'live'
+        ? 'No cluster of two or more independent feeds met the rule in the last 24 h. Check the data sources for gaps.'
+        : 'No cluster of two or more independent feeds met the rule in the last 24 h.';
+      $('#anomaly-list').innerHTML = emptyFeedHtml(active ? 'No matching leads' : 'No anomalies in view', body);
       return;
     }
     $('#anomaly-list').innerHTML = shown.map((alert) => alertCardHtml(alert, true)).join('');
@@ -944,26 +1261,39 @@
     const host = $('#watch-targets-list');
     const count = $('#watch-targets-count');
     if (!host) return;
-    const targets = watchTargets();
-    if (count) count.textContent = String(targets.length);
-    if (!targets.length) {
-      host.innerHTML = '<div class="feed-empty"><strong>No watch targets</strong><p>Hot zones and automatic regions will appear here.</p></div>';
+    syncFilterControls('targets');
+    const f = state.filters.targets;
+    const allRows = watchTargetData();
+    const rows = sortTargetRows(allRows.filter(({ facets, search }) =>
+      textMatch(f.q, search)
+      && timeMatch(facets.time, f.time)
+      && optionMatch(f.source, facets.sources)
+      && optionMatch(f.category, facets.categories)
+      && scoreMatch(facets.score, f.minScore)
+    ), f.sort);
+    const activeFilters = scopeFiltersActive('targets');
+    if (count) count.textContent = activeFilters ? `${rows.length}/${allRows.length}` : String(allRows.length);
+    if (!rows.length) {
+      host.innerHTML = activeFilters
+        ? emptyFeedHtml('No matching targets', 'No targets match the current search or filters. Change or reset them.')
+        : emptyFeedHtml('No watch targets', 'Hot zones and automatic regions will appear here.');
       return;
     }
     const now = Date.now();
-    host.innerHTML = targets.map((area) => {
+    host.innerHTML = rows.map(({ area, facets }) => {
       const active = state.selectedAreaId === area.id;
-      const leads = areaIncidents(area).length;
+      const leads = facets.incidents.length;
       const bins = new Array(10).fill(0);
-      targetEvents(area).forEach((event) => {
+      facets.events.forEach((event) => {
         const t = parseDate(event.observed_at).getTime();
         if (t >= now - 86400000 && t <= now) {
           const idx = Math.min(9, Math.max(0, Math.floor(((t - (now - 86400000)) / 86400000) * 10)));
           bins[idx] += 1;
         }
       });
-      return `<button class="watch-card${active ? ' is-active' : ''}" type="button" data-area-id="${esc(area.id)}" aria-pressed="${active ? 'true' : 'false'}">
-        <span class="watch-main"><span class="watch-name">${esc(areaLabel(area))}</span><span class="watch-meta">${leads} lead${leads === 1 ? '' : 's'}${area.kind === 'dynamic' ? ' · auto region' : ''}</span></span>
+      const meta = `${leads} lead${leads === 1 ? '' : 's'}${area.kind === 'dynamic' ? ' · auto region' : ''}${facets.score ? ` · score ${facets.score}` : ''}`;
+      return `<button class="watch-card${active ? ' is-active' : ''}" type="button" data-area-id="${esc(area.id)}" aria-pressed="${active ? 'true' : 'false'}" title="${esc(meta)}">
+        <span class="watch-main"><span class="watch-name">${esc(areaLabel(area))}</span><span class="watch-meta">${esc(meta)}</span></span>
         <span class="watch-spark">${sparklineSvg(bins, active)}</span>
       </button>`;
     }).join('');
@@ -973,16 +1303,30 @@
     const host = $('#live-signal-list');
     const count = $('#live-signal-count');
     if (!host || !state.data) return;
-    const events = visibleEvents()
-      .filter((event) => event.observed_at)
-      .slice()
-      .sort((a, b) => parseDate(b.observed_at).getTime() - parseDate(a.observed_at).getTime());
-    if (count) count.textContent = String(events.length);
+    syncFilterControls('events');
+    const f = state.filters.events;
+    const all = visibleEvents().filter((event) => event.observed_at);
+    const filtered = all.filter((event) =>
+      textMatch(f.q, eventSearchText(event))
+      && timeMatch(event.observed_at, f.time)
+      && optionMatch(f.source, event.source)
+      && optionMatch(f.category, event.category)
+    );
+    const events = sortEventRows(filtered, f.sort);
+    const active = scopeFiltersActive('events');
+    if (count) count.textContent = active ? `${events.length}/${all.length}` : String(events.length);
     if (!events.length) {
-      host.innerHTML = '<div class="feed-empty"><strong>No live events</strong><p>No raw signal matches the enabled feeds.</p></div>';
+      host.innerHTML = active
+        ? emptyFeedHtml('No matching events', 'No events match the current search or filters. Change or reset them.')
+        : emptyFeedHtml('No live events', 'No raw signal matches the enabled feeds.');
       return;
     }
-    host.innerHTML = events.slice(0, 5).map((event) => {
+    const shown = events.slice(0, state.signalLimit);
+    const remaining = events.length - shown.length;
+    const more = remaining > 0
+      ? `<button class="filter-more" type="button" data-signal-more>Show ${Math.min(10, remaining)} more<span>${remaining} left</span></button>`
+      : '';
+    const cards = shown.map((event) => {
       const time = parseDate(event.observed_at).toISOString().slice(11, 19);
       const source = shortSourceName(event.source_name || event.source).toUpperCase();
       const place = event.location_name && event.location_name !== 'Unnamed location'
@@ -993,6 +1337,7 @@
         <span class="signal-loc">${esc(place)}</span>
       </button>`;
     }).join('');
+    host.innerHTML = cards + more;
   }
 
   function renderHeaderStatus() {
@@ -4239,8 +4584,47 @@
       if (card) selectArea(card.dataset.areaId);
     });
     $('#live-signal-list')?.addEventListener('click', (event) => {
+      const more = event.target.closest('[data-signal-more]');
+      if (more) {
+        state.signalLimit += 10;
+        renderLiveSignalFeed();
+        return;
+      }
       const card = event.target.closest('[data-event-id]');
       if (card) selectAlertForEvent(card.dataset.eventId);
+    });
+    $('#left-rail')?.addEventListener('input', (event) => {
+      const input = event.target.closest('input[data-filter-scope][data-filter-field]');
+      if (!input || input.dataset.filterField !== 'q') return;
+      const kind = input.dataset.filterScope;
+      state.filters[kind].q = input.value;
+      if (kind === 'events') state.signalLimit = 5;
+      refreshFilterControls(kind);
+      renderFilterScope(kind);
+    });
+    $('#left-rail')?.addEventListener('change', (event) => {
+      const select = event.target.closest('select[data-filter-scope][data-filter-field]');
+      if (!select) return;
+      const kind = select.dataset.filterScope;
+      const field = select.dataset.filterField;
+      state.filters[kind][field] = field === 'minScore' ? Number(select.value) : select.value;
+      if (kind === 'events' && field !== 'sort') state.signalLimit = 5;
+      refreshFilterControls(kind);
+      renderFilterScope(kind);
+    });
+    $('#left-rail')?.addEventListener('click', (event) => {
+      const toggle = event.target.closest('[data-filter-toggle]');
+      if (toggle) {
+        const kind = toggle.dataset.filterToggle;
+        const f = state.filters[kind];
+        f.open = !f.open;
+        toggle.setAttribute('aria-expanded', f.open ? 'true' : 'false');
+        const panel = $(`#${kind}-filter-panel`);
+        if (panel) panel.hidden = !f.open;
+        return;
+      }
+      const reset = event.target.closest('[data-filter-reset]');
+      if (reset) resetFilterScope(reset.dataset.filterReset);
     });
     $('#map-source-chips')?.addEventListener('click', (event) => {
       const chip = event.target.closest('[data-source-group]');
