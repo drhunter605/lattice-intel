@@ -17,7 +17,7 @@ jobs:
           fetch-depth: 0
       - name: Merge local commits
         env:
-          BUNDLE_URL: https://tmpfiles.org/dl/wSe8wH8LgTcM/lattice-sync.txt
+          BUNDLE_URL: https://tmpfiles.org/dl/1798684588.e3a21080e06b807d/wSe8wH8LgTcM/lattice-sync.txt
           BUNDLE_SHA256: 7ed5f1e61f5a2694f0080ee612afd9b7d8e515c9d841af7f728ae14ca4339098
         run: |
           set -euo pipefail
