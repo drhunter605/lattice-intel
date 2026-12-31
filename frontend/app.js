@@ -4147,10 +4147,12 @@
         <h4>Why it scored</h4>
         <ul class="brief-rationale">${(alert.rationale || []).slice(0, 3).map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
         <h4>Evidence chain</h4>
-        <table class="brief-evidence">
-          <thead><tr><th>Source</th><th>Signal</th><th>Observed (UTC)</th><th>Link</th></tr></thead>
-          <tbody>${evidenceRows}</tbody>
-        </table>
+        <div class="brief-table-wrap">
+          <table class="brief-evidence">
+            <thead><tr><th>Source</th><th>Signal</th><th>Observed (UTC)</th><th>Link</th></tr></thead>
+            <tbody>${evidenceRows}</tbody>
+          </table>
+        </div>
         <div class="brief-alert-actions"><button class="brief-map-btn" type="button" data-brief-alert-id="${esc(alert.id)}">View on map</button></div>
       </div>`;
   }
@@ -4182,7 +4184,7 @@
           ['Hospitals', exposureItemsHtml(exposure.hospitals, 'hospitals', radius)],
           ['Population', `<span class="exposure-item">${exposurePopulationText(pop, radius)}</span>`],
         ].map(([label, value]) => `<tr><td>${esc(label)}</td><td>${value}</td></tr>`).join('');
-        return `<div class="brief-exposure-region"><h3>${esc(region.name)}</h3><p class="brief-exposure-loc">${esc(fmtCoord(region.lat, region.lon))} · static reference radius ${esc(radius)} km</p><table class="brief-runs exposure-table"><thead><tr><th>Layer</th><th>Nearby static reference</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+        return `<div class="brief-exposure-region"><h3>${esc(region.name)}</h3><p class="brief-exposure-loc">${esc(fmtCoord(region.lat, region.lon))} · static reference radius ${esc(radius)} km</p><div class="brief-table-wrap"><table class="brief-runs exposure-table"><thead><tr><th>Layer</th><th>Nearby static reference</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
       }).join('');
       const caveats = (section.caveats || []).map((item) => `<li>${esc(item)}</li>`).join('');
       extra = `${blocks}${caveats ? `<ul class="brief-exposure-caveats">${caveats}</ul>` : ''}${section.source_note ? `<p class="brief-exposure-source">${esc(section.source_note)}</p>` : ''}`;
@@ -4191,7 +4193,7 @@
         const observed = String(event.observed_at || '').replace('T', ' ').slice(0, 16);
         return `<tr><td>${esc(event.source_name || event.source)}</td><td>${esc(observed)} UTC</td><td>${esc(event.location_name || '')}</td><td><a href="${esc(event.url || '#')}" target="_blank" rel="noopener">${esc(event.title || '')}</a></td></tr>`;
       }).join('');
-      extra = `<table class="brief-runs"><thead><tr><th>Source</th><th>Observed</th><th>Where</th><th>Context</th></tr></thead><tbody>${rows}</tbody></table>`;
+      extra = `<div class="brief-table-wrap"><table class="brief-runs"><thead><tr><th>Source</th><th>Observed</th><th>Where</th><th>Context</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     } else if (section.id === 'health') {
       const runs = section.runs || data.runs || [];
       const rows = runs.length
@@ -4207,7 +4209,7 @@
           }).join('')
         : '<tr><td>—</td><td><span class="brief-status skipped">not run</span></td><td>—</td><td>unknown</td><td>no</td><td>0</td><td>No live collection recorded.</td></tr>';
       const gaps = (section.gaps || []).map((gap) => `<li>${esc(gap)}</li>`).join('');
-      extra = `<table class="brief-runs"><thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Data age</th><th>Stale</th><th>Stored</th><th>Latest message</th></tr></thead><tbody>${rows}</tbody></table>
+      extra = `<div class="brief-table-wrap"><table class="brief-runs"><thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Data age</th><th>Stale</th><th>Stored</th><th>Latest message</th></tr></thead><tbody>${rows}</tbody></table></div>
         <div class="brief-gaps"><h4>Data gaps</h4><ul>${gaps}</ul></div>`;
     }
     return `

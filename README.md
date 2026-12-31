@@ -113,6 +113,22 @@ python -m backend.scheduler            # poll every INGEST_INTERVAL_SECONDS (def
 
 The API endpoint `POST /api/ingest` runs the same job synchronously and is what the **Collect live** button calls. Part 6 paces each provider through the guard: a manual repeat inside the 30-minute window uses the cache, not a new provider poll. A slow GDELT response can make a run take about 40 seconds on a shared IP.
 
+### Put it online with Render (free)
+
+The repository includes `render.yaml`, a Render Blueprint for one free Python web service.
+
+1. Sign in at [render.com](https://render.com) with GitHub.
+2. Choose **New → Blueprint** and select `drhunter605/lattice-intel`.
+3. Click **Apply**. Render installs the requirements, runs `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`, checks `/api/health`, and gives you a public HTTPS link.
+4. Open the link and press **Run collection** once. Live data starts empty on a new instance.
+
+Free plan limits to expect:
+
+- The service sleeps after 15 minutes with no visitors. The next visit takes about a minute to wake it.
+- The local filesystem is temporary. The database can reset on restart, redeploy, or sleep, so press **Run collection** again after a cold start.
+- There is no login. Anyone with the link can open the app and run a collection. Keep the link private, or add your own access control before sharing it.
+- A live run can take one to several minutes on a shared IP. If the page reports a failure, the run may still have finished on the server; refresh the page to check the stored data.
+
 ## Configuration
 
 Copy `.env.example` to `.env`. All values are optional.
