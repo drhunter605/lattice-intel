@@ -126,7 +126,7 @@ Free plan limits to expect:
 
 - The service sleeps after 15 minutes with no visitors. The next visit takes about a minute to wake it. The page then collects live data again if the stored data is empty or over two hours old.
 - The local filesystem is temporary. The database can reset on restart, redeploy, or sleep, so live data starts empty after a cold start.
-- The Blueprint sets `LATTICE_ACCESS_PASSWORD` to a generated value, which turns on a browser login. Find the password in the Render dashboard under the service's **Environment** tab. Any username works. Remove the variable to turn the login off. `GET /api/health` stays open for Render's health check.
+- The site has no login by default. To protect it, set `LATTICE_ACCESS_PASSWORD` and `LATTICE_REQUIRE_LOGIN=1` in the Render dashboard under the service's **Environment** tab. Any username works. `GET /api/health` stays open for Render's health check.
 - Collection runs in the background. The page shows progress (`Collecting 12/28…`) and you can refresh safely while it runs. If a run reports a failure, refresh the page to check the stored data.
 
 ## Configuration
@@ -154,7 +154,8 @@ Copy `.env.example` to `.env`. All values are optional.
 | `LATTICE_RETRY_BASE_SECONDS`, `LATTICE_MAX_RETRIES`, `LATTICE_CIRCUIT_COOLDOWN_SECONDS` | `2`, `5`, `1800` | Part 6 guard defaults: exponential backoff base, retry cap (5 retries after the first attempt), and circuit cooldown. The 30-minute REST cadence and 1,800-second scheduler floor are not lowered by env. |
 | `LATTICE_MAX_RETRY_WAIT_SECONDS` | `30` | Longest wait the guard sleeps for a `Retry-After` reply. A provider that asks for a longer wait fails that feed and pauses it for the circuit cooldown instead of stalling the run. |
 | `LATTICE_FETCH_WORKERS` | `6` | Number of feeds fetched in parallel in one collection. Results are stored in the normal connector order. Set `1` for sequential fetching. |
-| `LATTICE_ACCESS_PASSWORD` | empty | Optional shared password for the whole site (HTTP Basic; any username works). When empty, the site has no login. `GET /api/health` stays open. |
+| `LATTICE_ACCESS_PASSWORD` | empty | Optional shared password for the whole site (HTTP Basic; any username works). It only applies when `LATTICE_REQUIRE_LOGIN` is `1`. `GET /api/health` stays open. |
+| `LATTICE_REQUIRE_LOGIN` | empty | Set to `1` to turn on the password login. The login also needs a non-empty `LATTICE_ACCESS_PASSWORD`. |
 
 ## Data modes
 
