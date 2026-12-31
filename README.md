@@ -120,14 +120,14 @@ The repository includes `render.yaml`, a Render Blueprint for one free Python we
 1. Sign in at [render.com](https://render.com) with GitHub.
 2. Choose **New → Blueprint** and select `drhunter605/lattice-intel`.
 3. Click **Apply**. Render installs the requirements, runs `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`, checks `/api/health`, and gives you a public HTTPS link.
-4. Open the link and press **Run collection** once. Live data starts empty on a new instance.
+4. Open the link. On a new instance the page starts a live collection by itself when the stored data is empty or older than two hours. Press **Run collection** at any time for a fresh run.
 
 Free plan limits to expect:
 
-- The service sleeps after 15 minutes with no visitors. The next visit takes about a minute to wake it.
-- The local filesystem is temporary. The database can reset on restart, redeploy, or sleep, so press **Run collection** again after a cold start.
-- There is no login. Anyone with the link can open the app and run a collection. Keep the link private, or add your own access control before sharing it.
-- A live run can take one to several minutes on a shared IP. If the page reports a failure, the run may still have finished on the server; refresh the page to check the stored data.
+- The service sleeps after 15 minutes with no visitors. The next visit takes about a minute to wake it. The page then collects live data again if the stored data is empty or over two hours old.
+- The local filesystem is temporary. The database can reset on restart, redeploy, or sleep, so live data starts empty after a cold start.
+- The Blueprint sets `LATTICE_ACCESS_PASSWORD` to a generated value, which turns on a browser login. Find the password in the Render dashboard under the service's **Environment** tab. Any username works. Remove the variable to turn the login off. `GET /api/health` stays open for Render's health check.
+- Collection runs in the background. The page shows progress (`Collecting 12/28…`) and you can refresh safely while it runs. If a run reports a failure, refresh the page to check the stored data.
 
 ## Configuration
 
@@ -152,6 +152,9 @@ Copy `.env.example` to `.env`. All values are optional.
 | `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `SEMANTIC_SCHOLAR_API_KEY`, `NCBI_API_KEY`, `HDX_HAPI_APP_IDENTIFIER`, `RELIEFWEB_APPNAME`, `GREYNOISE_API_KEY`, `PC_SDK_SUBSCRIPTION_KEY`, `OPENSKY_USERNAME`, `OPENSKY_PASSWORD`, `AVIOADSB_API_KEY`, `OTX_API_KEY` | empty | Optional Part 4 free-source keys/contact fields. All Part 4 sources stay disabled stubs in v0.4. |
 | `SAM_GOV_API_KEY`, `EARTHDATA_TOKEN`, `CDSE_TOKEN`, `EIA_API_KEY`, `FAA_NMS_CLIENT_ID`, `FAA_NMS_CLIENT_SECRET`, `SKYLINK_API_KEY`, `TRADE_GOV_CSL_API_KEY`, `OHSOME_API_KEY` | empty | Optional Part 5 free-source slots. Setting them marks a slot `configured`; no connector is enabled and no request is sent in v0.7. EOG, Google Popular Times, and Strava are excluded and have no credential slots. |
 | `LATTICE_RETRY_BASE_SECONDS`, `LATTICE_MAX_RETRIES`, `LATTICE_CIRCUIT_COOLDOWN_SECONDS` | `2`, `5`, `1800` | Part 6 guard defaults: exponential backoff base, retry cap (5 retries after the first attempt), and circuit cooldown. The 30-minute REST cadence and 1,800-second scheduler floor are not lowered by env. |
+| `LATTICE_MAX_RETRY_WAIT_SECONDS` | `30` | Longest wait the guard sleeps for a `Retry-After` reply. A provider that asks for a longer wait fails that feed and pauses it for the circuit cooldown instead of stalling the run. |
+| `LATTICE_FETCH_WORKERS` | `6` | Number of feeds fetched in parallel in one collection. Results are stored in the normal connector order. Set `1` for sequential fetching. |
+| `LATTICE_ACCESS_PASSWORD` | empty | Optional shared password for the whole site (HTTP Basic; any username works). When empty, the site has no login. `GET /api/health` stays open. |
 
 ## Data modes
 
@@ -298,7 +301,9 @@ Full details and limits: [docs/part9.md](docs/part9.md).
 | `GET` | `/api/health` | Health and version. |
 | `GET` | `/api/overview?mode=demo\|live` | PIR, metrics, alerts, unconfirmed signals, raw events, runs, source register, and data gaps. |
 | `GET` | `/api/events?mode=demo\|live` | Raw normalized events in the 24 h lookback. |
-| `POST` | `/api/ingest` | Run live ingestion, rebuild live alerts, return the connector summary and live overview. |
+| `POST` | `/api/ingest` | Run live ingestion synchronously, rebuild live alerts, return the connector summary and live overview. |
+| `POST` | `/api/ingest/start` | Start one live collection in the background and return at once. If a run is already active, returns its current progress. |
+| `GET` | `/api/ingest/status` | Progress and result of the current or latest background collection (`status`, `done`, `total`, `current_source`, `summary`). |
 | `GET` | `/api/brief?mode=demo\|live` | Typed brief sections, Markdown, method note, and word count. |
 | `GET` | `/api/brief.md?mode=demo\|live` | Markdown download. |
 | `GET` | `/api/tradecraft?mode=demo\|live` | Part 2 entities, links, claims, snapshot metadata, ACH, gate, Kp summary, triggers, multi-INT register, and gaps. |

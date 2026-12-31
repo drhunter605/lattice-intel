@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import os
+import secrets
 import threading
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import Response
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -17,6 +20,7 @@ from .config import FRONTEND_DIR, PIR
 from .db import count_watchlist, get_snapshot, list_watchlist
 from .exposure import build_area_exposure
 from .ingest import get_live_dynamic_regions, get_overview, run_live_ingest
+from .normalize import to_iso, utcnow
 from .part3 import get_hub, run_er, submit_feedback
 from .part4 import get_part4
 from .part5 import get_part5
@@ -57,6 +61,35 @@ app = FastAPI(
     ),
     lifespan=_lifespan,
 )
+
+
+def _access_password() -> str:
+    return os.getenv("LATTICE_ACCESS_PASSWORD", "").strip()
+
+
+@app.middleware("http")
+async def _require_password(request: Request, call_next):
+    """Optional shared password (HTTP Basic). Off when the env var is empty."""
+    password = _access_password()
+    if not password or request.url.path == "/api/health" or request.method == "OPTIONS":
+        return await call_next(request)
+    authorized = False
+    header = request.headers.get("authorization", "")
+    if header[:6].lower() == "basic ":
+        try:
+            decoded = base64.b64decode(header[6:].strip()).decode("utf-8")
+            _, _, supplied = decoded.partition(":")
+            authorized = secrets.compare_digest(supplied, password)
+        except Exception:
+            authorized = False
+    if not authorized:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Password required."},
+            headers={"WWW-Authenticate": 'Basic realm="LATTICE", charset="UTF-8"'},
+        )
+    return await call_next(request)
+
 
 
 @app.get("/api/health")
@@ -168,6 +201,49 @@ def events(mode: str = Query("demo", pattern="^(demo|live)$")) -> dict:
 
 
 _ingest_lock = threading.Lock()
+_job_state_lock = threading.Lock()
+_job_state: dict = {
+    "status": "idle",
+    "started_at": None,
+    "finished_at": None,
+    "done": 0,
+    "total": 0,
+    "current_source": "",
+    "error": "",
+    "summary": None,
+}
+
+
+def _job_snapshot() -> dict:
+    with _job_state_lock:
+        snapshot = dict(_job_state)
+    snapshot["running"] = snapshot.get("status") == "running"
+    return snapshot
+
+
+def _update_job_progress(done: int, total: int, source: str) -> None:
+    with _job_state_lock:
+        _job_state["total"] = int(total)
+        _job_state["done"] = max(0, min(int(done), int(total))) if total else int(done)
+        _job_state["current_source"] = source or ""
+
+
+def _run_ingest_job() -> None:
+    try:
+        summary = run_live_ingest(progress=_update_job_progress)
+        with _job_state_lock:
+            _job_state["status"] = "done"
+            _job_state["summary"] = summary
+            _job_state["done"] = _job_state.get("total") or _job_state.get("done") or 0
+            _job_state["finished_at"] = to_iso(utcnow())
+            _job_state["current_source"] = ""
+    except Exception as exc:
+        with _job_state_lock:
+            _job_state["status"] = "error"
+            _job_state["error"] = f"{type(exc).__name__}: {exc}"[:500]
+            _job_state["finished_at"] = to_iso(utcnow())
+    finally:
+        _ingest_lock.release()
 
 
 @app.post("/api/ingest")
@@ -186,6 +262,51 @@ def ingest() -> dict:
         return {"ok": True, "summary": summary, "overview": get_overview("live")}
     finally:
         _ingest_lock.release()
+
+
+@app.post("/api/ingest/start")
+def ingest_start() -> dict:
+    """Start one live collection in the background and return at once."""
+    if not _ingest_lock.acquire(blocking=False):
+        snapshot = _job_snapshot()
+        if snapshot.get("status") != "running":
+            # A synchronous run holds the lock; report it as running so the page polls.
+            snapshot["status"] = "running"
+            snapshot["running"] = True
+            snapshot["started_at"] = snapshot.get("started_at") or to_iso(utcnow())
+            snapshot["total"] = snapshot.get("total") or 0
+        return {"ok": True, "job": snapshot}
+    with _job_state_lock:
+        _job_state.update(
+            {
+                "status": "running",
+                "started_at": to_iso(utcnow()),
+                "finished_at": None,
+                "done": 0,
+                "total": 0,
+                "current_source": "",
+                "error": "",
+                "summary": None,
+            }
+        )
+    try:
+        threading.Thread(
+            target=_run_ingest_job, name="lattice-ingest-job", daemon=True
+        ).start()
+    except Exception as exc:
+        with _job_state_lock:
+            _job_state["status"] = "error"
+            _job_state["error"] = f"Could not start collection: {exc}"[:500]
+            _job_state["finished_at"] = to_iso(utcnow())
+        _ingest_lock.release()
+        raise HTTPException(status_code=500, detail=_job_state["error"]) from exc
+    return {"ok": True, "job": _job_snapshot()}
+
+
+@app.get("/api/ingest/status")
+def ingest_status() -> dict:
+    """Return progress for the current or latest background collection."""
+    return {"ok": True, "job": _job_snapshot()}
 
 
 @app.get("/api/brief")

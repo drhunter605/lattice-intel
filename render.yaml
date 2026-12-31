@@ -20,3 +20,7 @@ services:
       # Use a random cache salt instead of the local default.
       - key: LATTICE_CACHE_SALT
         generateValue: true
+      # Shared password for the public URL (browser login). Read the generated
+      # value in the Render dashboard: service > Environment.
+      - key: LATTICE_ACCESS_PASSWORD
+        generateValue: true

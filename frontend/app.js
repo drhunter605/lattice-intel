@@ -20,6 +20,7 @@
     primaryRegionId: null,
     loading: true,
     collectRunning: false,
+    collectProgress: '',
     brief: null,
     briefMode: null,
     briefLoading: false,
@@ -4365,6 +4366,7 @@
       state.selectedAreaId = area ? area.id : null;
     }
     renderAll();
+    if (!state.collectRunning && data.mode === 'live') updateChangesBanner(data);
     if (!initialFitDone && map) {
       initialFitDone = true;
       requestAnimationFrame(() => {
@@ -4381,7 +4383,7 @@
     button.disabled = state.collectRunning;
     button.classList.toggle('is-loading', state.collectRunning);
     const label = $('#collect-label');
-    if (label) label.textContent = state.collectRunning ? 'Collecting…' : 'Run collection';
+    if (label) label.textContent = state.collectRunning ? (state.collectProgress ? `Collecting ${state.collectProgress}…` : 'Collecting…') : 'Run collection';
   }
 
   function updateModeUI() {
@@ -4427,10 +4429,83 @@
     if (detail) detail.innerHTML = emptyDetailHtml();
   }
 
-  async function collectLive() {
-    if (state.collectRunning) return;
-    const previousMode = state.mode;
-    state.collectRunning = true;
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  const VISIT_KEY = 'lattice.lastVisit.v2';
+
+  function readLastVisit() {
+    try {
+      const raw = window.localStorage.getItem(VISIT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function visitSnapshot(data) {
+    const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+    const alertIds = alerts.map((alert) => alert.id).filter(Boolean);
+    const alertTitles = {};
+    alerts.forEach((alert) => { if (alert.id) alertTitles[alert.id] = alert.title || alert.id; });
+    const sources = {};
+    (Array.isArray(data.sources) ? data.sources : []).forEach((source) => {
+      const health = source.health || {};
+      sources[source.id] = { failed: Boolean(health.failure_reason), stale: Boolean(health.stale) };
+    });
+    return { savedAt: new Date().toISOString(), alertIds, alertTitles, sources };
+  }
+
+  function saveVisitSnapshot(data) {
+    try {
+      window.localStorage.setItem(VISIT_KEY, JSON.stringify(visitSnapshot(data)));
+    } catch (_) {
+      // Private mode or storage disabled: the changes banner simply stays off.
+    }
+  }
+
+  function updateChangesBanner(data) {
+    const banner = $('#changes-banner');
+    if (!banner || !data || data.mode !== 'live') { if (banner) banner.hidden = true; return; }
+    const previous = readLastVisit();
+    const current = visitSnapshot(data);
+    saveVisitSnapshot(data);
+    if (!previous || !previous.savedAt) { banner.hidden = true; return; }
+    const previousIds = Array.isArray(previous.alertIds) ? previous.alertIds : [];
+    const prevIds = new Set(previousIds);
+    const currIds = new Set(current.alertIds);
+    const newIds = current.alertIds.filter((id) => !prevIds.has(id));
+    const cleared = previousIds.filter((id) => !currIds.has(id));
+    let newlyFailing = 0;
+    let newlyStale = 0;
+    Object.keys(current.sources).forEach((id) => {
+      const now = current.sources[id] || {};
+      const before = (previous.sources && previous.sources[id]) || {};
+      if (now.failed && !before.failed) newlyFailing += 1;
+      if (now.stale && !before.stale) newlyStale += 1;
+    });
+    const parts = [];
+    if (newIds.length) parts.push(`${newIds.length} new ${newIds.length === 1 ? 'lead' : 'leads'}`);
+    if (cleared.length) parts.push(`${cleared.length} ${cleared.length === 1 ? 'lead' : 'leads'} cleared`);
+    if (newlyFailing) parts.push(`${newlyFailing} ${newlyFailing === 1 ? 'feed' : 'feeds'} newly failing`);
+    if (newlyStale) parts.push(`${newlyStale} ${newlyStale === 1 ? 'feed' : 'feeds'} newly stale`);
+    const when = fmtDayTime(previous.savedAt);
+    let text;
+    if (parts.length) {
+      const titles = newIds.slice(0, 2).map((id) => current.alertTitles[id]).filter(Boolean);
+      text = `<b>Since your last visit (${esc(when)})</b>${esc(parts.join(' · '))}${titles.length ? ` — ${esc(titles.join('; '))}` : ''}`;
+    } else {
+      text = `<b>Since your last visit (${esc(when)})</b>No new leads and no new feed failures.`;
+    }
+    const textEl = $('#changes-text');
+    if (textEl) textEl.innerHTML = text;
+    banner.hidden = false;
+  }
+
+  function resetCollectionCaches() {
     clearSelection();
     state.brief = null;
     state.briefMode = null;
@@ -4462,17 +4537,26 @@
     state.part9 = null;
     state.part9Mode = null;
     state.part9Error = null;
-    state.mode = 'live';
-    setLayerPanel(false);
-    closeDetailRail();
-    updateModeUI();
-    const workspace = $('#workspace');
-    workspace.classList.add('is-busy');
-    showToast('Polling wired live feeds. FIRMS is skipped without a key; GDELT may rate-limit shared IPs.', 'info', 7000);
-    try {
-      const result = await fetchJSON('/api/ingest', { method: 'POST' });
-      applyOverview(result.overview, false);
-      const summary = result.summary;
+  }
+
+  async function refreshSubviews() {
+    if (state.view === 'brief') loadBrief(true);
+    if (state.view === 'tradecraft') loadTradecraft(true);
+    if (state.view === 'hub') loadHub(true);
+    if (state.view === 'part4') loadPart4(true);
+    if (state.view === 'part5') loadPart5(true);
+    if (state.view === 'part6') loadPart6(true);
+    if (state.view === 'part7') loadPart7(true);
+    if (state.view === 'part8') loadPart8(true);
+    if (state.view === 'part9') loadPart9(true);
+  }
+
+  async function handleCollectionSuccess(job) {
+    const fresh = await fetchJSON(`/api/overview?mode=${state.mode}`);
+    applyOverview(fresh, false);
+    saveVisitSnapshot(fresh);
+    const summary = job && job.summary;
+    if (summary && Array.isArray(summary.connectors)) {
       const ok = summary.connectors.filter((connector) => connector.status === 'ok').length;
       const stored = summary.connectors.reduce((sum, connector) => sum + (connector.stored || 0), 0);
       showToast(
@@ -4480,39 +4564,119 @@
         ok ? 'success' : 'warn',
         8000
       );
-      if (state.view === 'brief') loadBrief(true);
-      if (state.view === 'tradecraft') loadTradecraft(true);
-      if (state.view === 'hub') loadHub(true);
-      if (state.view === 'part4') loadPart4(true);
-      if (state.view === 'part5') loadPart5(true);
-      if (state.view === 'part6') loadPart6(true);
-      if (state.view === 'part7') loadPart7(true);
-      if (state.view === 'part8') loadPart8(true);
-      if (state.view === 'part9') loadPart9(true);
-    } catch (error) {
-      state.mode = previousMode;
-      clearSelection();
-      updateModeUI();
-      const failure = String(error && error.message ? error.message : error);
-      if (failure.startsWith('409')) {
-        showToast('A collection is already running. Wait for it to finish, then refresh the page.', 'info', 8500);
-      } else {
-        showToast(`Live collection failed: ${failure}. Showing the stored live dataset.`, 'error', 8500);
+    } else {
+      showToast('Live collection finished.', 'success', 6000);
+    }
+    await refreshSubviews();
+  }
+
+  async function handleCollectionError(error) {
+    const failure = String(error && error.message ? error.message : error);
+    if (failure.startsWith('409')) {
+      showToast('A collection is already running. Wait for it to finish, then refresh the page.', 'info', 8500);
+    } else {
+      showToast(`Live collection failed: ${failure}. Showing the stored live dataset.`, 'error', 8500);
+    }
+    try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
+    await refreshSubviews();
+  }
+
+  async function pollJob(job) {
+    let current = job || { status: 'running' };
+    let failures = 0;
+    while (current.status === 'running') {
+      state.collectProgress = current.total ? `${Math.min(current.done || 0, current.total)}/${current.total}` : '';
+      updateCollectButton();
+      await sleep(1500);
+      try {
+        const status = await fetchJSON('/api/ingest/status');
+        current = (status && status.job) || {};
+        failures = 0;
+      } catch (error) {
+        failures += 1;
+        if (failures >= 4) throw error;
       }
-      try { await loadOverview(false); } catch (fallbackError) { renderFatal(fallbackError); }
-      if (state.view === 'tradecraft') loadTradecraft(true);
-      if (state.view === 'hub') loadHub(true);
-      if (state.view === 'part4') loadPart4(true);
-      if (state.view === 'part5') loadPart5(true);
-      if (state.view === 'part6') loadPart6(true);
-      if (state.view === 'part7') loadPart7(true);
-      if (state.view === 'part8') loadPart8(true);
-      if (state.view === 'part9') loadPart9(true);
+    }
+    return current;
+  }
+
+  async function collectLive(options = {}) {
+    if (state.collectRunning) return;
+    const auto = Boolean(options && options.auto);
+    state.collectRunning = true;
+    state.collectProgress = '';
+    resetCollectionCaches();
+    state.mode = 'live';
+    setLayerPanel(false);
+    closeDetailRail();
+    updateModeUI();
+    const workspace = $('#workspace');
+    workspace.classList.add('is-busy');
+    showToast(
+      auto
+        ? 'Live data is empty or over 2 hours old. Starting a collection now.'
+        : 'Collecting live feeds in parallel. You can refresh this page safely while it runs.',
+      'info',
+      6000
+    );
+    try {
+      const started = await fetchJSON('/api/ingest/start', { method: 'POST' });
+      let job = (started && started.job) || { status: 'running', done: 0, total: 0 };
+      if (job.total) {
+        state.collectProgress = `${Math.min(job.done || 0, job.total)}/${job.total}`;
+        updateCollectButton();
+      }
+      job = await pollJob(job);
+      if (job.status === 'error') throw new Error(job.error || 'Collection failed on the server.');
+      await handleCollectionSuccess(job);
+    } catch (error) {
+      await handleCollectionError(error);
     } finally {
       state.collectRunning = false;
+      state.collectProgress = '';
       workspace.classList.remove('is-busy');
       updateModeUI();
     }
+  }
+
+  function shouldAutoCollect(data) {
+    if (!data || data.mode !== 'live') return false;
+    const runs = (data.runs || []).filter((run) => run.status === 'ok' || run.status === 'empty');
+    if (!runs.length) return true;
+    const latest = runs.reduce((max, run) => {
+      const value = Date.parse(run.finished_at || '');
+      return Number.isFinite(value) && value > max ? value : max;
+    }, 0);
+    return !latest || (Date.now() - latest) > 2 * 3600 * 1000;
+  }
+
+  async function attachToRunningJob() {
+    let status;
+    try { status = await fetchJSON('/api/ingest/status'); } catch (_) { return false; }
+    const job = status && status.job;
+    if (!job || job.status !== 'running') return false;
+    if (state.collectRunning) return true;
+    state.collectRunning = true;
+    state.collectProgress = job.total ? `${Math.min(job.done || 0, job.total)}/${job.total}` : '';
+    updateModeUI();
+    const workspace = $('#workspace');
+    workspace.classList.add('is-busy');
+    showToast('A live collection is already running. Showing its progress.', 'info', 5000);
+    (async () => {
+      try {
+        const finished = await pollJob(job);
+        if (finished.status === 'error') throw new Error(finished.error || 'Collection failed on the server.');
+        await handleCollectionSuccess(finished);
+      } catch (error) {
+        await handleCollectionError(error);
+      } finally {
+        state.collectRunning = false;
+        state.collectProgress = '';
+        workspace.classList.remove('is-busy');
+        updateModeUI();
+      }
+    })();
+    return true;
   }
 
   function setMoreMenu(open) {
@@ -4610,6 +4774,10 @@
   function bindEvents() {
     $$('[data-view]').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
     $('#collect-btn')?.addEventListener('click', collectLive);
+    $('#changes-close')?.addEventListener('click', () => {
+      const banner = $('#changes-banner');
+      if (banner) banner.hidden = true;
+    });
     $('#more-btn')?.addEventListener('click', (event) => {
       event.stopPropagation();
       const button = $('#more-btn');
@@ -4858,6 +5026,8 @@
       renderFatal(error);
       showToast(`Could not load overview: ${error.message}`, 'error', 8000);
     }
+    const attached = await attachToRunningJob();
+    if (!attached && shouldAutoCollect(state.data)) collectLive({ auto: true });
   }
 
   if (document.readyState === 'loading') {
