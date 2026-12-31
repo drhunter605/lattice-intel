@@ -23,6 +23,12 @@ from backend.connectors.celestrak import (
     passes_for_location,
 )
 from backend.connectors.faa_tfr import TFR_ENDPOINT, classify_notice, fetch_faa_tfr, normalize_tfr_payload
+from backend.connectors.goes import (
+    GOES_XRAY_URL,
+    fetch_noaa_goes,
+    normalize_goes_xray,
+    xray_class,
+)
 from backend.connectors.ioda import build_ioda_context_observations, fetch_ioda, normalize_ioda_payload
 from backend.connectors.lightning import (
     LIGHTNING_ENDPOINT,
@@ -219,24 +225,24 @@ def test_part9_rules_are_free_guarded_and_registered():
     assert {row["id"] for row in MONITORED_LOCATIONS} == {
         "AOI_HORMUZ", "BANDAR_ABBAS", "RAS_TANURA", "KVBX", "KAKQ", "KAMX", "KESX",
     }
-    assert len(PROXY_SOURCES) == 13
+    assert len(PROXY_SOURCES) == 14
     assert all(source["cost_usd"] == 0 for source in PROXY_SOURCES)
     assert all(source["waveform_free"] is True for source in PROXY_SOURCES)
     statuses = {source["id"]: source["status"] for source in PROXY_SOURCES}
-    for wired in ("ioda", "faa_tfr", "nga_msi", "nws_marine", "lightning_potential", "celestrak", "open_meteo_air", "airnow"):
+    for wired in ("ioda", "faa_tfr", "nga_msi", "nws_marine", "lightning_potential", "celestrak", "open_meteo_air", "airnow", "noaa_goes"):
         assert statuses[wired] == "wired"
     for stub in ("cloudflare_radar", "noaa_glm", "openaq", "sentinel5p_tropomi"):
         assert statuses[stub] == "stub"
     assert statuses["demo_synthetic"] == "demo"
     assert all(status in {"wired", "reused"} for status in statuses.values() if status not in {"stub", "demo"})
-    assert len(PROVIDER_CONFIGS) == 40
-    for provider in ("faa_tfr", "nga_msi", "nws_api", "open_meteo_air", "airnow", "open_meteo_lightning", "celestrak_gp"):
+    assert len(PROVIDER_CONFIGS) == 42
+    for provider in ("faa_tfr", "nga_msi", "nws_api", "open_meteo_air", "airnow", "open_meteo_lightning", "celestrak_gp", "noaa_goes"):
         policy = PROVIDER_CONFIGS[provider]
         assert policy["interval_seconds"] >= 1800
         ok, detail = validate_policy(policy)
         assert ok, detail
     root = Path(__file__).resolve().parents[1] / "backend" / "connectors"
-    for name in ("faa_tfr.py", "nga_msi.py", "nws_marine.py", "open_meteo_air.py", "airnow.py", "lightning.py", "celestrak.py"):
+    for name in ("faa_tfr.py", "nga_msi.py", "nws_marine.py", "open_meteo_air.py", "airnow.py", "lightning.py", "celestrak.py", "goes.py"):
         text = (root / name).read_text(encoding="utf-8")
         assert "fetch_with_guard(" in text
         assert "client.get(" not in text and "requests.get(" not in text
@@ -459,6 +465,44 @@ def test_celestrak_connector_uses_six_hour_cache_and_builds_passes():
     assert all(call[1] == CELESTRAK_ENDPOINT for call in client.calls)
 
 
+def test_goes_xray_connector_uses_guard_and_logs_rf_context(isolated_db):
+    payload = [
+        {"time_tag": "2026-12-30T11:50:00Z", "satellite": 18, "flux": 2.0e-7, "observed_flux": 2.5e-7, "electron_correction": 5e-8, "electron_contaminaton": False, "energy": "0.1-0.8nm"},
+        {"time_tag": "2026-12-30T11:55:00Z", "satellite": 18, "flux": 6.5e-6, "observed_flux": 7.0e-6, "electron_correction": 5e-7, "electron_contaminaton": True, "energy": "0.1-0.8nm"},
+        {"time_tag": "2026-12-30T11:55:00Z", "satellite": 18, "flux": 3.0e-7, "observed_flux": 3.2e-7, "electron_correction": 2e-8, "electron_contaminaton": False, "energy": "0.05-0.4nm"},
+        {"time_tag": "2026-12-20T00:00:00Z", "satellite": 18, "flux": 1.0e-9, "energy": "0.05-0.4nm"},
+        {"time_tag": "2026-12-30T11:55:00Z", "satellite": 18, "flux": 1.0, "energy": "other"},
+    ]
+    assert xray_class(6.5e-6) == "C" and xray_class(2.0e-4) == "X"
+    rows = normalize_goes_xray(payload, NOW)
+    assert len(rows) == 2
+    by_metric = {row["metric"]: row for row in rows}
+    assert by_metric["xray_flux_long"]["value"] == 6.5e-6
+    assert by_metric["xray_flux_long"]["domain"] == "rf"
+    assert by_metric["xray_flux_long"]["location_id"] == "GLOBAL"
+    assert by_metric["xray_flux_long"]["raw"]["flare_class"] == "C"
+    assert by_metric["xray_flux_short"]["value"] == 3.0e-7
+
+    class FakeGoesClient:
+        def __init__(self):
+            self.calls = []
+
+        def fetch_with_guard(self, provider, url, params, ttl_s):
+            self.calls.append((provider, url, params, ttl_s))
+            return FakeResponse(payload=payload)
+
+    client = FakeGoesClient()
+    result = fetch_noaa_goes(client, NOW)
+    assert result.status == "ok" and len(result.data["observations"]) == 2
+    assert client.calls[0][0] == "noaa_goes" and client.calls[0][1] == GOES_XRAY_URL
+    assert client.calls[0][3] == 1800
+    logged = log_connector_context_observations("live", result, NOW)
+    assert len(logged) == 2
+    saved = list_context_observations("live", since_hours=24, now=NOW)
+    assert len(saved) == 2
+    assert all(row["source"] == "noaa_goes" and row["domain"] == "rf" for row in saved)
+
+
 def test_ioda_empty_response_logs_availability_context_and_part9_observations(isolated_db):
     payloads = {
         "IRN": {"data": []},
@@ -623,7 +667,7 @@ def test_part9_demo_api_live_api_and_db_helpers(isolated_db):
         assert data["synthetic"] is True
         assert data["summary"]["free_only"] is True
         assert data["summary"]["paid_api_count"] == 0
-        assert data["summary"]["wired_sources"] == 8
+        assert data["summary"]["wired_sources"] == 9
         assert data["summary"]["stub_sources"] == 4
         assert data["summary"]["promoted_alerts"] == 1
         assert data["summary"]["suppressed_alerts"] == 2

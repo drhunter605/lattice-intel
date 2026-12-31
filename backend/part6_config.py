@@ -277,6 +277,18 @@ PROVIDERS: list[dict[str, object]] = [
         aliases=("celestrak_passes",),
         note="Part 9 five fixed GP objects with a 6-hour client TTL cache; not the daily bulk catalog.",
     ),
+    _policy(
+        "noaa_goes", "NOAA SWPC GOES X-ray flux",
+        interval_seconds=MIN_POLL_INTERVAL_SECONDS, requests_per_window=6,
+        aliases=("goes", "swpc_goes"),
+        note="Part 9 keyless SWPC GOES primary X-ray flux JSON (6-hour window); one request per cycle logged to context_observations as RF/ionospheric context.",
+    ),
+    _policy(
+        "norfolk_socrata", "City of Norfolk Open Data (Socrata)",
+        interval_seconds=MIN_POLL_INTERVAL_SECONDS, requests_per_window=6,
+        aliases=("socrata_norfolk", "norfolk_cad"),
+        note="Keyless Socrata daily Fire-Rescue calls-for-service counts near KAKQ; one request per cycle. Context only.",
+    ),
 ]
 
 PROVIDER_CONFIGS: dict[str, dict[str, object]] = {

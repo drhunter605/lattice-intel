@@ -12,6 +12,11 @@ from backend.connectors.noaa import (
     normalize_coops_water_level,
     normalize_ndbc_latest,
 )
+from backend.connectors.norfolk_cad import (
+    NORFOLK_DATASET_URL,
+    fetch_norfolk_fire_calls,
+    normalize_norfolk_fire_calls,
+)
 from backend.connectors.portwatch import (
     PORTWATCH_DAILY_URL,
     fetch_portwatch,
@@ -365,14 +370,82 @@ def test_faa_nas_drops_closure_notice_when_reopen_is_expired():
     assert unmapped == []
 
 
+def test_norfolk_fire_rescue_calls_use_guard_and_proxy_point():
+    payload = [
+        {
+            "callreceiveddate": "2026-12-30T00:00:00.000",
+            "stationid": "Station 01",
+            "medical_emergency": "8",
+            "fire_alarm": "1",
+            "hazardous_material": "0",
+            "total": "12",
+        },
+        {
+            "callreceiveddate": "2026-12-30T00:00:00.000",
+            "stationid": "Station 02",
+            "medical_emergency": "9",
+            "structure_fire": "1",
+            "total": "10",
+        },
+        {
+            "callreceiveddate": "2026-12-29T00:00:00.000",
+            "stationid": "Station 01",
+            "total": "9",
+        },
+        {
+            "callreceiveddate": "2026-12-30T00:00:00.000",
+            "stationid": "Station 03",
+            "total": "0",
+        },
+    ]
+    events = normalize_norfolk_fire_calls(payload, NOW)
+    assert len(events) == 2
+    by_station = {event.raw["station_id"]: event for event in events}
+    one = by_station["Station 01"]
+    assert one.source == "norfolk_cad"
+    assert one.category == "other"
+    assert one.scope == "global"
+    assert one.location_precision == "point"
+    assert one.lat == 36.98405 and one.lon == -77.00736
+    assert one.observed_at == datetime(2026, 12, 30, tzinfo=UTC)
+    assert one.raw["context_lookback_hours"] == 72
+    assert one.raw["proxy_point"] is True
+    assert one.raw["counts"] == {"fire_alarm": 1, "medical_emergency": 8}
+    assert "12 calls" in one.title and "proxy" in one.summary.lower()
+
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+
+        def fetch_with_guard(self, provider, url, params, ttl_s):
+            self.calls.append((provider, url, params, ttl_s))
+            return FakeResponse(payload=payload)
+
+    client = FakeClient()
+    result = fetch_norfolk_fire_calls(client, NOW)
+    assert result.status == "ok" and len(result.events) == 2
+    assert result.data["snapshot"] is True
+    provider, url, params, ttl_s = client.calls[0]
+    assert provider == "norfolk_socrata" and url == NORFOLK_DATASET_URL and ttl_s == 1800
+    assert params["$where"] == "callreceiveddate >= '2026-12-27'"
+
+    class EmptyClient:
+        def fetch_with_guard(self, provider, url, params, ttl_s):
+            return FakeResponse(payload=[])
+
+    empty = fetch_norfolk_fire_calls(EmptyClient(), NOW)
+    assert empty.status == "empty" and empty.data["snapshot"] is True
+
+
 def test_new_context_feeds_have_policies_and_catalog_rows():
-    assert len(PROVIDER_CONFIGS) == 40
+    assert len(PROVIDER_CONFIGS) == 42
     for provider in LIVE_CONTEXT_SOURCES:
         assert validate_policy(get_provider_policy(provider))[0]
     for source_id in LIVE_CONTEXT_SOURCES:
         assert SOURCE_BY_ID[source_id]["status"] == "wired"
     assert LIVE_CONTEXT_SOURCES == (
         "portwatch", "reliefweb", "noaa_ndbc", "noaa_coops", "faa_nas",
+        "norfolk_cad",
     )
 
 

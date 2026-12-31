@@ -314,7 +314,7 @@ MODULES: list[dict[str, object]] = [
         ),
         "sources": [
             "opensky", "adsb_fi", "part3_ais_gate", "firms_viirs", "usgs_quake",
-            "emsc_quake", "nexrad_level2", "gdelt_doc", "demo_synthetic",
+            "emsc_quake", "nexrad_level2", "gdelt_doc", "noaa_goes", "demo_synthetic",
         ],
         "output": (
             "timestamp, lat/lon, trigger_sources, suppressed_by, coverage_status, confidence_score"
@@ -487,6 +487,18 @@ PROXY_SOURCES: list[dict[str, object]] = [
         "license": "Copernicus open data with attribution",
         "waveform_free": True,
         "note": "Pass coverage is tracked through CelesTrak; no TROPOMI product download is polled.",
+    },
+    {
+        "id": "noaa_goes",
+        "name": "NOAA SWPC GOES primary X-ray flux",
+        "module": "cross_domain",
+        "domain": "rf",
+        "status": "wired",
+        "cost_usd": 0,
+        "access": "Keyless SWPC JSON (6-hour GOES X-ray window); polled every 30 min through fetch_with_guard; context observations logged to context_observations",
+        "license": "NOAA open data",
+        "waveform_free": True,
+        "note": "Latest GOES primary X-ray flux in 0.05-0.4 nm and 0.1-0.8 nm bands as RF/ionospheric context. Space-weather context only; not jamming or attack attribution. Raw GOES GLM/ABI NetCDF granules stay stubs.",
     },
     {
         "id": "demo_synthetic",

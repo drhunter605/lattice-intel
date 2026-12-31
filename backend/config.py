@@ -602,6 +602,41 @@ SOURCE_CATALOG = [
         ),
     },
     {
+        "id": "noaa_goes",
+        "name": "NOAA GOES X-ray flux",
+        "feed": "SWPC GOES primary X-ray flux JSON (6 h window)",
+        "category": "space",
+        "role": "Solar X-ray / RF-ionospheric context",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min",
+        "license": "NOAA open data",
+        "url": "https://www.swpc.noaa.gov/products/goes-x-ray-flux",
+        "note": (
+            "Part 9 RF/ionospheric context: latest GOES primary X-ray flux in the "
+            "0.05-0.4 nm and 0.1-0.8 nm bands logged to context_observations. "
+            "X-ray flares can disturb HF radio; a flux reading is not jamming, an "
+            "outage cause, or an attack. Raw GOES GLM/ABI NetCDF granules stay stubs."
+        ),
+    },
+    {
+        "id": "norfolk_cad",
+        "name": "City of Norfolk Fire-Rescue calls",
+        "feed": "Socrata dataset u9wr-q74w (daily calls by station)",
+        "category": "other",
+        "role": "US municipal dispatch context (KAKQ area)",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min; latest daily row",
+        "license": "City of Norfolk Open Data (public); verify terms",
+        "url": "https://data.norfolk.gov/d/u9wr-q74w",
+        "note": (
+            "Daily aggregate Fire-Rescue calls by station for Norfolk, VA, placed at "
+            "the KAKQ monitored point (labelled proxy point, not an incident location). "
+            "Context only; never adds to alert scores."
+        ),
+    },
+    {
         "id": "copernicus",
         "name": "Copernicus Data Space",
         "feed": "Sentinel-1 SAR / Sentinel-2 optical",
@@ -640,6 +675,7 @@ SOURCE_BY_ID = {item["id"]: item for item in SOURCE_CATALOG}
 # Context-only feeds shown in live view and brief; they never add to alert scores.
 LIVE_CONTEXT_SOURCES = (
     "portwatch", "reliefweb", "noaa_ndbc", "noaa_coops", "faa_nas",
+    "norfolk_cad",
 )
 
 # Part 2 multi-INT register. Wired here means it runs in the live loop; every
