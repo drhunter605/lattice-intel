@@ -12,11 +12,13 @@ from .faa_nas import fetch_faa_nas
 from .firms import fetch_firms
 from .gdacs import fetch_gdacs_rss
 from .gdelt import fetch_gdelt
+from .goes import fetch_noaa_goes
 from .eonet import fetch_nasa_eonet
 from .ioda import fetch_ioda
 from .lightning import fetch_open_meteo_lightning
 from .nexrad import fetch_nexrad_level2
 from .nga_msi import fetch_nga_msi
+from .norfolk_cad import fetch_norfolk_fire_calls
 from .nws import fetch_nws_alerts
 from .nws_marine import fetch_nws_marine
 from .ofac import fetch_ofac_sdn
@@ -37,5 +39,5 @@ __all__ = [
     "fetch_nga_msi", "fetch_open_meteo_air", "fetch_open_meteo_lightning",
     "fetch_celestrak_passes", "fetch_gdacs_rss", "fetch_nasa_eonet", "fetch_ofac_sdn",
     "fetch_portwatch", "fetch_reliefweb", "fetch_noaa_ndbc", "fetch_noaa_coops",
-    "fetch_faa_nas",
+    "fetch_faa_nas", "fetch_noaa_goes", "fetch_norfolk_fire_calls",
 ]

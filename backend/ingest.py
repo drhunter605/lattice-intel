@@ -35,7 +35,9 @@ from .connectors import (
     fetch_nexrad_level2,
     fetch_nga_msi,
     fetch_noaa_coops,
+    fetch_noaa_goes,
     fetch_noaa_ndbc,
+    fetch_norfolk_fire_calls,
     fetch_nws_alerts,
     fetch_nws_marine,
     fetch_ofac_sdn,
@@ -97,6 +99,7 @@ CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] 
     ("ioda", fetch_ioda),
     ("swpc_kp", fetch_swpc_kp),
     ("swpc_dst", fetch_swpc_dst),
+    ("noaa_goes", fetch_noaa_goes),
     ("baro_pressure", fetch_baro_pressure),
     ("opensky", fetch_opensky_flights),
     ("adsb_fi", fetch_adsbfi_flights),
@@ -116,6 +119,7 @@ CONNECTORS: list[tuple[str, Callable[[HttpClient, datetime], ConnectorResult]]] 
     ("noaa_ndbc", fetch_noaa_ndbc),
     ("noaa_coops", fetch_noaa_coops),
     ("faa_nas", fetch_faa_nas),
+    ("norfolk_cad", fetch_norfolk_fire_calls),
 ]
 
 LIVE_CONTEXT_LOOKBACK_HOURS = 168
