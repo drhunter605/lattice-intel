@@ -233,7 +233,7 @@ MODULES: list[dict[str, object]] = [
             "Log an availability index to context_observations and flag readings more than "
             "2.5 sigma below the rolling 30-day baseline (static threshold before 14 days)."
         ),
-        "sources": ["ioda", "cloudflare_radar", "demo_synthetic"],
+        "sources": ["ioda", "ooni", "cloudflare_radar", "demo_synthetic"],
         "output": "Potential power-grid failure, kinetic strike, or state-level blackout proxy; never attribution.",
     },
     {
@@ -314,7 +314,8 @@ MODULES: list[dict[str, object]] = [
         ),
         "sources": [
             "opensky", "adsb_fi", "part3_ais_gate", "firms_viirs", "usgs_quake",
-            "emsc_quake", "nexrad_level2", "gdelt_doc", "noaa_goes", "demo_synthetic",
+            "emsc_quake", "nexrad_level2", "gdelt_doc", "noaa_goes", "noaa_drap",
+            "demo_synthetic",
         ],
         "output": (
             "timestamp, lat/lon, trigger_sources, suppressed_by, coverage_status, confidence_score"
@@ -324,6 +325,7 @@ MODULES: list[dict[str, object]] = [
 
 DOMAINS: dict[str, dict[str, object]] = {
     "outage": {"label": "Internet / grid outage", "module": "internet_outage", "trigger": True},
+    "connectivity": {"label": "Internet accessibility (OONI)", "module": "internet_outage", "trigger": False},
     "air_quality": {"label": "Air quality / trace gas", "module": "air_quality", "trigger": True},
     "lightning": {"label": "Lightning proxy", "module": "lightning_filter", "trigger": False},
     "notice": {"label": "TFR / MSI notice", "module": "notam_msi", "trigger": False},
@@ -339,7 +341,7 @@ DOMAINS: dict[str, dict[str, object]] = {
 }
 TRIGGER_DOMAINS = ("outage", "air_quality")
 FILTER_DOMAINS = ("lightning", "notice")
-CONTEXT_DOMAINS = ("space", "air", "maritime", "thermal", "news", "seismic", "pressure", "rf", "radar")
+CONTEXT_DOMAINS = ("space", "air", "maritime", "thermal", "news", "seismic", "pressure", "rf", "radar", "connectivity")
 SATISFIED_SOURCE_STATUS = {"wired", "reused"}
 
 # Source register. Every live source is free or keyless. Stubs send no request.
@@ -367,6 +369,18 @@ PROXY_SOURCES: list[dict[str, object]] = [
         "license": "Cloudflare API terms; verify",
         "waveform_free": True,
         "note": "Optional second outage feed. Not polled without a free token; IODA covers the live outage proxy.",
+    },
+    {
+        "id": "ooni",
+        "name": "OONI Explorer web-connectivity measurements",
+        "module": "internet_outage",
+        "domain": "connectivity",
+        "status": "wired",
+        "cost_usd": 0,
+        "access": "Keyless OONI aggregation API; three AOI country queries per 30 min through fetch_with_guard; context observations logged to context_observations",
+        "license": "OONI public data (check OONI data policy); cite OONI",
+        "waveform_free": True,
+        "note": "Latest complete UTC day blocking ratio (anomaly + confirmed over total web_connectivity measurements) for IR, AE, and OM. Volunteer probes on a test list; accessibility signal only, never a national outage or attack attribution.",
     },
     {
         "id": "faa_tfr",
@@ -499,6 +513,18 @@ PROXY_SOURCES: list[dict[str, object]] = [
         "license": "NOAA open data",
         "waveform_free": True,
         "note": "Latest GOES primary X-ray flux in 0.05-0.4 nm and 0.1-0.8 nm bands as RF/ionospheric context. Space-weather context only; not jamming or attack attribution. Raw GOES GLM/ABI NetCDF granules stay stubs.",
+    },
+    {
+        "id": "noaa_drap",
+        "name": "NOAA SWPC D-RAP HF absorption prediction",
+        "module": "cross_domain",
+        "domain": "rf",
+        "status": "wired",
+        "cost_usd": 0,
+        "access": "Keyless SWPC D-RAP tabular text product; polled every 30 min through fetch_with_guard; context observations logged to context_observations",
+        "license": "NOAA open data",
+        "waveform_free": True,
+        "note": "Highest HF frequency affected by 1 dB absorption in the grid cell near the Strait of Hormuz (MHz), with X-ray and proton messages. Derived model prediction from GOES X-ray and proton flux; RF context only, not jamming or an outage cause.",
     },
     {
         "id": "demo_synthetic",

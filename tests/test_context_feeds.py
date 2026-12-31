@@ -438,7 +438,7 @@ def test_norfolk_fire_rescue_calls_use_guard_and_proxy_point():
 
 
 def test_new_context_feeds_have_policies_and_catalog_rows():
-    assert len(PROVIDER_CONFIGS) == 42
+    assert len(PROVIDER_CONFIGS) == 44
     for provider in LIVE_CONTEXT_SOURCES:
         assert validate_policy(get_provider_policy(provider))[0]
     for source_id in LIVE_CONTEXT_SOURCES:
@@ -447,6 +447,21 @@ def test_new_context_feeds_have_policies_and_catalog_rows():
         "portwatch", "reliefweb", "noaa_ndbc", "noaa_coops", "faa_nas",
         "norfolk_cad",
     )
+
+
+def test_every_catalog_source_has_a_source_role():
+    from backend.config import SOURCE_CATALOG, SOURCE_ROLE_OPTIONS, SOURCE_BY_ID
+
+    assert len(SOURCE_CATALOG) == len(SOURCE_BY_ID)
+    for row in SOURCE_CATALOG:
+        assert row["source_role"] in SOURCE_ROLE_OPTIONS
+    assert SOURCE_BY_ID["noaa_drap"]["source_role"] == "model_prediction"
+    assert SOURCE_BY_ID["open_meteo_lightning"]["source_role"] == "model_prediction"
+    assert SOURCE_BY_ID["portwatch"]["source_role"] == "derived_measurement"
+    assert SOURCE_BY_ID["ooni"]["source_role"] == "direct_observation"
+    for source_id in ("noaa_drap", "ooni"):
+        assert SOURCE_BY_ID[source_id]["status"] == "wired"
+        assert validate_policy(get_provider_policy(source_id))[0]
 
 
 def test_slow_daily_context_attaches_to_automatic_region(isolated_db):
