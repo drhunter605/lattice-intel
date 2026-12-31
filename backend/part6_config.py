@@ -284,6 +284,18 @@ PROVIDERS: list[dict[str, object]] = [
         note="Part 9 keyless SWPC GOES primary X-ray flux JSON (6-hour window); one request per cycle logged to context_observations as RF/ionospheric context.",
     ),
     _policy(
+        "noaa_drap", "NOAA SWPC D-RAP HF absorption",
+        interval_seconds=MIN_POLL_INTERVAL_SECONDS, requests_per_window=6,
+        aliases=("drap", "swpc_drap"),
+        note="Part 9 keyless SWPC D-RAP tabular text product; one request per cycle logged to context_observations as RF/ionospheric context (model prediction).",
+    ),
+    _policy(
+        "ooni", "OONI Explorer aggregation API",
+        interval_seconds=MIN_POLL_INTERVAL_SECONDS, requests_per_window=10,
+        aliases=("ooni_explorer",),
+        note="Part 9 keyless OONI aggregation queries for three AOI countries per cycle logged to context_observations as connectivity context.",
+    ),
+    _policy(
         "norfolk_socrata", "City of Norfolk Open Data (Socrata)",
         interval_seconds=MIN_POLL_INTERVAL_SECONDS, requests_per_window=6,
         aliases=("socrata_norfolk", "norfolk_cad"),

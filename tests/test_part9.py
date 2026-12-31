@@ -22,6 +22,11 @@ from backend.connectors.celestrak import (
     normalize_celestrak_gp,
     passes_for_location,
 )
+from backend.connectors.drap import (
+    DRAP_URL,
+    fetch_noaa_drap,
+    normalize_drap_text,
+)
 from backend.connectors.faa_tfr import TFR_ENDPOINT, classify_notice, fetch_faa_tfr, normalize_tfr_payload
 from backend.connectors.goes import (
     GOES_XRAY_URL,
@@ -36,6 +41,7 @@ from backend.connectors.lightning import (
     normalize_lightning_payload,
 )
 from backend.connectors.nga_msi import NGA_MSI_ENDPOINT, fetch_nga_msi, normalize_nga_msi_payload
+from backend.connectors.ooni import fetch_ooni, normalize_ooni_aggregation
 from backend.connectors.nws_marine import (
     NWS_MARINE_ENDPOINT,
     NWS_MARINE_PROXY_POINTS,
@@ -225,24 +231,24 @@ def test_part9_rules_are_free_guarded_and_registered():
     assert {row["id"] for row in MONITORED_LOCATIONS} == {
         "AOI_HORMUZ", "BANDAR_ABBAS", "RAS_TANURA", "KVBX", "KAKQ", "KAMX", "KESX",
     }
-    assert len(PROXY_SOURCES) == 14
+    assert len(PROXY_SOURCES) == 16
     assert all(source["cost_usd"] == 0 for source in PROXY_SOURCES)
     assert all(source["waveform_free"] is True for source in PROXY_SOURCES)
     statuses = {source["id"]: source["status"] for source in PROXY_SOURCES}
-    for wired in ("ioda", "faa_tfr", "nga_msi", "nws_marine", "lightning_potential", "celestrak", "open_meteo_air", "airnow", "noaa_goes"):
+    for wired in ("ioda", "ooni", "faa_tfr", "nga_msi", "nws_marine", "lightning_potential", "celestrak", "open_meteo_air", "airnow", "noaa_goes", "noaa_drap"):
         assert statuses[wired] == "wired"
     for stub in ("cloudflare_radar", "noaa_glm", "openaq", "sentinel5p_tropomi"):
         assert statuses[stub] == "stub"
     assert statuses["demo_synthetic"] == "demo"
     assert all(status in {"wired", "reused"} for status in statuses.values() if status not in {"stub", "demo"})
-    assert len(PROVIDER_CONFIGS) == 42
-    for provider in ("faa_tfr", "nga_msi", "nws_api", "open_meteo_air", "airnow", "open_meteo_lightning", "celestrak_gp", "noaa_goes"):
+    assert len(PROVIDER_CONFIGS) == 44
+    for provider in ("faa_tfr", "nga_msi", "nws_api", "open_meteo_air", "airnow", "open_meteo_lightning", "celestrak_gp", "noaa_goes", "noaa_drap", "ooni"):
         policy = PROVIDER_CONFIGS[provider]
         assert policy["interval_seconds"] >= 1800
         ok, detail = validate_policy(policy)
         assert ok, detail
     root = Path(__file__).resolve().parents[1] / "backend" / "connectors"
-    for name in ("faa_tfr.py", "nga_msi.py", "nws_marine.py", "open_meteo_air.py", "airnow.py", "lightning.py", "celestrak.py", "goes.py"):
+    for name in ("faa_tfr.py", "nga_msi.py", "nws_marine.py", "open_meteo_air.py", "airnow.py", "lightning.py", "celestrak.py", "goes.py", "drap.py", "ooni.py"):
         text = (root / name).read_text(encoding="utf-8")
         assert "fetch_with_guard(" in text
         assert "client.get(" not in text and "requests.get(" not in text
@@ -503,6 +509,107 @@ def test_goes_xray_connector_uses_guard_and_logs_rf_context(isolated_db):
     assert all(row["source"] == "noaa_goes" and row["domain"] == "rf" for row in saved)
 
 
+def test_drap_hf_absorption_connector_uses_guard_and_logs_rf_context(isolated_db):
+    lons = [-178 + 4 * i for i in range(90)]
+    lon_line = " ".join(str(lon) for lon in lons)
+    aoi_lat_index = lons.index(58)
+    zero_row = " ".join("0.0" for _ in lons)
+    aoi_values = ["0.0"] * len(lons)
+    aoi_values[aoi_lat_index] = "7.5"
+    lines = [
+        "# DRAP Tabular Values",
+        "# Product Valid At : 2026-12-30 11:30 UTC",
+        "# Estimated Recovery Time : No Estimate",
+        "#  X-RAY Message : M1 flare in progress",
+        "#  X-RAY Warning : ",
+        "#  Proton Message : Normal Proton Background",
+        "#  Proton Warning : ",
+        "# Frequency (MHz) as a function of Latitude and Longitude",
+        "#",
+        f" {lon_line}",
+        "-" * 60,
+        f" 31 | {zero_row}",
+        f" 27 | {' '.join(aoi_values)}",
+        f"-89 | {' '.join(['0.0'] * 10 + ['12.0'] + ['0.0'] * 79)}",
+    ]
+    text = "\n".join(lines)
+    rows = normalize_drap_text(text, NOW)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["source"] == "noaa_drap" and row["domain"] == "rf"
+    assert row["metric"] == "drap_1db_freq_mhz"
+    assert row["value"] == 7.5
+    assert row["location_id"] == "AOI_HORMUZ"
+    assert row["raw"]["source_role"] == "model_prediction"
+    assert row["raw"]["xray_message"] == "M1 flare in progress"
+    assert row["raw"]["global_max_freq_mhz"] == 12.0
+    assert row["raw"]["cells_at_or_above_5mhz"] == 2
+    stale = normalize_drap_text(text.replace("11:30", "01:30"), NOW)
+    assert stale == []
+
+    class FakeDrapClient:
+        def __init__(self):
+            self.calls = []
+
+        def fetch_with_guard(self, provider, url, params, ttl_s):
+            self.calls.append((provider, url, params, ttl_s))
+            return FakeResponse(200, text=text)
+
+    client = FakeDrapClient()
+    result = fetch_noaa_drap(client, NOW)
+    assert result.status == "ok" and len(result.data["observations"]) == 1
+    assert client.calls[0][0] == "noaa_drap" and client.calls[0][1] == DRAP_URL
+    assert client.calls[0][3] == 1800
+    logged = log_connector_context_observations("live", result, NOW)
+    assert len(logged) == 1
+    saved = list_context_observations("live", since_hours=24, now=NOW)
+    assert all(item["source"] == "noaa_drap" and item["domain"] == "rf" for item in saved)
+    # D-RAP is model RF context, not a Part 9 trigger metric.
+    assert evaluate_anomaly(rows[0], history=[], now=NOW) is None
+
+
+
+def test_ooni_blocking_ratio_connector_uses_guard_and_logs_connectivity(isolated_db):
+    payloads = {
+        "IR": {"result": [
+            {"measurement_start_day": "2026-12-29T00:00:00Z", "measurement_count": 100, "anomaly_count": 30, "confirmed_count": 10, "failure_count": 5, "ok_count": 55},
+            {"measurement_start_day": "2026-12-29T06:00:00Z", "measurement_count": 100, "anomaly_count": 20, "confirmed_count": 10, "failure_count": 5, "ok_count": 65},
+            {"measurement_start_day": "2026-12-30T00:00:00Z", "measurement_count": 500, "anomaly_count": 0, "confirmed_count": 0, "failure_count": 0, "ok_count": 500},
+            {"measurement_start_day": "2026-12-28T00:00:00Z", "measurement_count": 5, "anomaly_count": 5, "confirmed_count": 0, "failure_count": 0, "ok_count": 0},
+        ]},
+        "AE": {"result": []},
+    }
+    rows = normalize_ooni_aggregation(payloads, NOW)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["source"] == "ooni" and row["domain"] == "connectivity"
+    assert row["metric"] == "ooni_blocking_ratio"
+    assert row["raw"]["day"] == "2026-12-29"
+    assert row["value"] == 0.35
+    assert row["raw"]["measurement_count"] == 200
+    assert row["location_id"] == "IR"
+    assert evaluate_anomaly(row, history=[], now=NOW) is None
+
+    class FakeOoniClient:
+        def __init__(self):
+            self.calls = []
+
+        def fetch_with_guard(self, provider, url, params, ttl_s):
+            self.calls.append((provider, url, params, ttl_s))
+            return FakeResponse(200, payload=payloads[params["probe_cc"]])
+
+    client = FakeOoniClient()
+    result = fetch_ooni(client, NOW)
+    assert result.status == "ok" and len(result.data["observations"]) == 1
+    assert len(client.calls) == 3
+    assert all(call[0] == "ooni" and call[3] == 1800 for call in client.calls)
+    assert {call[2]["probe_cc"] for call in client.calls} == {"IR", "AE", "OM"}
+    logged = log_connector_context_observations("live", result, NOW)
+    assert len(logged) == 1
+    saved = list_context_observations("live", since_hours=24, now=NOW)
+    assert all(item["source"] == "ooni" and item["domain"] == "connectivity" for item in saved)
+
+
 def test_ioda_empty_response_logs_availability_context_and_part9_observations(isolated_db):
     payloads = {
         "IRN": {"data": []},
@@ -667,7 +774,7 @@ def test_part9_demo_api_live_api_and_db_helpers(isolated_db):
         assert data["synthetic"] is True
         assert data["summary"]["free_only"] is True
         assert data["summary"]["paid_api_count"] == 0
-        assert data["summary"]["wired_sources"] == 9
+        assert data["summary"]["wired_sources"] == 11
         assert data["summary"]["stub_sources"] == 4
         assert data["summary"]["promoted_alerts"] == 1
         assert data["summary"]["suppressed_alerts"] == 2

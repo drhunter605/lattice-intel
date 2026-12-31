@@ -637,6 +637,43 @@ SOURCE_CATALOG = [
         ),
     },
     {
+        "id": "noaa_drap",
+        "name": "NOAA SWPC D-RAP HF absorption",
+        "feed": "Global D-Region Absorption Prediction (tabular text product)",
+        "category": "space",
+        "role": "Modeled HF radio absorption context",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min",
+        "license": "NOAA open data",
+        "url": "https://www.swpc.noaa.gov/products/d-region-absorption-predictions-d-rap",
+        "note": (
+            "Part 9 RF/ionospheric context: highest HF frequency affected by 1 dB "
+            "absorption in the grid cell near the Strait of Hormuz (MHz), logged to "
+            "context_observations with X-ray and proton messages. A model prediction "
+            "from GOES X-ray and proton flux; not jamming or an outage cause."
+        ),
+    },
+    {
+        "id": "ooni",
+        "name": "OONI Explorer web-connectivity measurements",
+        "feed": "OONI aggregation API (web_connectivity daily counts)",
+        "category": "outage",
+        "role": "Internet accessibility / censorship context",
+        "status": "wired",
+        "auth": "None",
+        "cadence": "Poll 30 min; latest complete UTC day",
+        "license": "OONI public data (check OONI data policy); cite OONI",
+        "url": "https://explorer.ooni.org/",
+        "note": (
+            "Part 9 connectivity context for Iran, the UAE, and Oman: blocking ratio "
+            "(anomaly + confirmed over total web_connectivity measurements) for the latest "
+            "complete UTC day. Volunteer probes on a test list; high values can be "
+            "censorship, filtering, or network failure. Not a national outage; adds no "
+            "alert score."
+        ),
+    },
+    {
         "id": "copernicus",
         "name": "Copernicus Data Space",
         "feed": "Sentinel-1 SAR / Sentinel-2 optical",
@@ -669,6 +706,57 @@ SOURCE_CATALOG = [
         ),
     },
 ]
+
+# How each source's data is produced, so a model output or a report derived from
+# AIS is never counted as a second independent observation.
+SOURCE_ROLE_OPTIONS = (
+    "direct_observation",
+    "derived_measurement",
+    "model_prediction",
+    "official_report",
+    "context_only",
+)
+SOURCE_ROLES = {
+    "firms_viirs": "direct_observation",
+    "usgs_quake": "direct_observation",
+    "emsc_quake": "direct_observation",
+    "gdelt_doc": "context_only",
+    "ioda": "derived_measurement",
+    "swpc_kp": "direct_observation",
+    "nexrad_level2": "direct_observation",
+    "nws_alerts": "official_report",
+    "cloudflare_radar": "derived_measurement",
+    "adsb_lol": "direct_observation",
+    "opensky": "direct_observation",
+    "adsb_fi": "direct_observation",
+    "avioadsb": "direct_observation",
+    "baro_pressure": "model_prediction",
+    "swpc_dst": "derived_measurement",
+    "gdacs_rss": "official_report",
+    "nasa_eonet": "official_report",
+    "adsb_lol_live": "direct_observation",
+    "ofac_sdn": "official_report",
+    "portwatch": "derived_measurement",
+    "reliefweb": "official_report",
+    "noaa_ndbc": "direct_observation",
+    "noaa_coops": "direct_observation",
+    "faa_nas": "official_report",
+    "faa_tfr": "official_report",
+    "nga_msi": "official_report",
+    "nws_marine": "official_report",
+    "open_meteo_air": "model_prediction",
+    "airnow": "direct_observation",
+    "open_meteo_lightning": "model_prediction",
+    "celestrak": "derived_measurement",
+    "noaa_goes": "direct_observation",
+    "norfolk_cad": "official_report",
+    "noaa_drap": "model_prediction",
+    "ooni": "direct_observation",
+    "copernicus": "direct_observation",
+    "acled_ucdp": "official_report",
+}
+for _item in SOURCE_CATALOG:
+    _item["source_role"] = SOURCE_ROLES.get(_item["id"], "context_only")
 
 SOURCE_BY_ID = {item["id"]: item for item in SOURCE_CATALOG}
 
