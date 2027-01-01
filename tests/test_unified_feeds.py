@@ -388,7 +388,7 @@ def test_live_ingest_unifies_promoted_part7_alert_into_overview_and_brief(isolat
                     "lat": 26.6,
                     "lon": 56.3,
                     "summary": "Merged pipeline test cue.",
-                    "timestamp": "2026-12-30T11:30:00Z",
+                    "timestamp": now.isoformat().replace("+00:00", "Z"),
                     "contributors": [
                         {
                             "id": "obs:p7-test",
