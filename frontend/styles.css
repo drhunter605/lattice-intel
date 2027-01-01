@@ -2766,3 +2766,51 @@ html { -webkit-text-size-adjust: 100%; }
 @media print {
   .changes-banner { display: none !important; }
 }
+
+/* Intuitive triage guide & live alert feedback controls */
+.quick-guide {
+  margin: 4px 0 8px;
+  font-size: 10px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+}
+.verdict-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border: 1px solid var(--line-strong);
+  margin-left: auto;
+  margin-right: 6px;
+}
+.verdict-pill.is-useful { color: #6fe3b6; border-color: rgba(111, 227, 182, 0.45); background: rgba(111, 227, 182, 0.08); }
+.verdict-pill.is-noise { color: #ff8f6b; border-color: rgba(255, 143, 107, 0.45); background: rgba(255, 143, 107, 0.08); }
+.verdict-pill.is-gap { color: #f3c969; border-color: rgba(243, 201, 105, 0.45); background: rgba(243, 201, 105, 0.08); }
+.triage-verdict-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.triage-btn {
+  appearance: none;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 7px 6px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.triage-btn:hover { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.06); }
+.triage-btn.is-useful.is-active { color: #6fe3b6; border-color: rgba(111, 227, 182, 0.65); background: rgba(111, 227, 182, 0.14); }
+.triage-btn.is-noise.is-active { color: #ff8f6b; border-color: rgba(255, 143, 107, 0.65); background: rgba(255, 143, 107, 0.14); }
+.triage-btn.is-gap.is-active { color: #f3c969; border-color: rgba(243, 201, 105, 0.65); background: rgba(243, 201, 105, 0.14); }
+

@@ -26,6 +26,8 @@ def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
@@ -160,6 +162,17 @@ def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS alert_feedback (
+                dataset TEXT NOT NULL,
+                alert_id TEXT NOT NULL,
+                verdict TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (dataset, alert_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_alert_feedback_dataset
+                ON alert_feedback (dataset, updated_at DESC);
 
             CREATE TABLE IF NOT EXISTS entities (
                 dataset TEXT NOT NULL,
@@ -3145,3 +3158,56 @@ def list_context_alerts(dataset: str) -> list[dict[str, Any]]:
             (dataset,),
         ).fetchall()
     return [_context_alert_from_row(row) for row in rows]
+
+
+def set_alert_feedback(
+    dataset: str,
+    alert_id: str,
+    verdict: str,
+    note: str = "",
+) -> dict[str, Any]:
+    """Persist analyst triage feedback ('useful', 'false_positive', or 'gap') for an alert."""
+    cleaned_verdict = str(verdict or "").strip().lower()
+    if cleaned_verdict not in {"useful", "false_positive", "gap"}:
+        raise ValueError("verdict must be one of: useful, false_positive, gap")
+    now_iso = to_iso(utcnow())
+    cleaned_note = str(note or "").strip()[:1000]
+    with closing(_connect()) as conn:
+        conn.execute(
+            """
+            INSERT INTO alert_feedback (dataset, alert_id, verdict, note, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(dataset, alert_id) DO UPDATE SET
+                verdict = excluded.verdict,
+                note = excluded.note,
+                updated_at = excluded.updated_at
+            """,
+            (dataset, str(alert_id), cleaned_verdict, cleaned_note, now_iso),
+        )
+        conn.commit()
+    return {
+        "dataset": dataset,
+        "alert_id": str(alert_id),
+        "verdict": cleaned_verdict,
+        "note": cleaned_note,
+        "updated_at": now_iso,
+    }
+
+
+def list_alert_feedback(dataset: str) -> dict[str, dict[str, Any]]:
+    """Return saved live/demo alert triage verdicts keyed by alert_id."""
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT alert_id, verdict, note, updated_at FROM alert_feedback "
+            "WHERE dataset = ? ORDER BY updated_at DESC",
+            (dataset,),
+        ).fetchall()
+    return {
+        str(row["alert_id"]): {
+            "alert_id": str(row["alert_id"]),
+            "verdict": str(row["verdict"]),
+            "note": str(row["note"]),
+            "updated_at": str(row["updated_at"]),
+        }
+        for row in rows
+    }

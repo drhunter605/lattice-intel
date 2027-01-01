@@ -9,7 +9,7 @@
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/fonts.css">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="/styles.css?v=202612315">
+  <link rel="stylesheet" href="/styles.css?v=202612316">
 </head>
 <body>
   <div class="app-shell" id="app">
@@ -27,14 +27,14 @@
           </svg>
         </span>
         <span class="brand-text">
-          <span class="brand-name">FUSION INTELLIGENCE <span class="brand-pipe">|</span> CROSS-DOMAIN TRIAGE</span>
-          <span class="brand-sub">LATTICE · OSINT triage</span>
+          <span class="brand-name">LATTICE <span class="brand-pipe">|</span> PUBLIC INTEL MAP</span>
+          <span class="brand-sub">Live public feeds · Multi-source triage</span>
         </span>
       </button>
 
       <div class="topbar-status" aria-label="System status">
-        <span class="status-pill-live">SYSTEM STATUS: <b id="proxy-count">0</b> ACTIVE PROXIES</span>
-        <span class="status-pill-soft"><b id="watch-count">0</b> ACTIVE WATCH TARGETS</span>
+        <span class="status-pill-live"><b id="proxy-count">0</b> LIVE FEEDS</span>
+        <span class="status-pill-soft"><b id="watch-count">0</b> WATCH TARGETS</span>
       </div>
 
       <nav class="topnav" aria-label="Primary">
@@ -44,14 +44,14 @@
         <div class="nav-more">
           <button class="nav-item" id="more-btn" type="button" aria-expanded="false" aria-controls="more-menu">More</button>
           <div class="more-menu" id="more-menu" hidden>
-            <button class="more-item" type="button" data-view="tradecraft">Tradecraft</button>
-            <button class="more-item" type="button" data-view="hub">Hub</button>
-            <button class="more-item" type="button" data-view="part4">Part 4</button>
-            <button class="more-item" type="button" data-view="part5">Part 5</button>
-            <button class="more-item" type="button" data-view="part6">Part 6</button>
-            <button class="more-item" type="button" data-view="part7">Part 7</button>
-            <button class="more-item" type="button" data-view="part8">Part 8</button>
-            <button class="more-item" type="button" data-view="part9">Part 9</button>
+            <button class="more-item" type="button" data-view="tradecraft">Tradecraft · Entities &amp; ACH</button>
+            <button class="more-item" type="button" data-view="hub">Hub · Vertical Sources</button>
+            <button class="more-item" type="button" data-view="part4">Part 4 · Threat &amp; Research</button>
+            <button class="more-item" type="button" data-view="part5">Part 5 · Mosaic Triangulation</button>
+            <button class="more-item" type="button" data-view="part6">Part 6 · Rate Limits &amp; Cache</button>
+            <button class="more-item" type="button" data-view="part7">Part 7 · Physical Proxies</button>
+            <button class="more-item" type="button" data-view="part8">Part 8 · Weather Radar</button>
+            <button class="more-item" type="button" data-view="part9">Part 9 · Outages &amp; Notices</button>
           </div>
         </div>
       </nav>
@@ -133,6 +133,7 @@
                 <h2>Anomalies</h2>
                 <span class="count-badge coral" id="anomaly-count">0</span>
               </div>
+              <p class="quick-guide">1. Pick a lead &nbsp;·&nbsp; 2. Check sources &nbsp;·&nbsp; 3. Mark Useful, Noise, or Gap</p>
               <div class="filter-host" id="leads-filter-controls"></div>
               <div class="anomaly-filters" id="anomaly-filters" role="group" aria-label="Filter anomalies">
                 <button class="filter-chip is-active" type="button" data-anomaly-filter="all">All</button>
@@ -171,7 +172,7 @@
 
           <aside class="layer-panel" id="layer-panel" hidden aria-label="Map layers"></aside>
 
-          <div class="map-hint" id="map-hint">Click an anomaly to locate it. Click the map to see anomalies close by.</div>
+          <div class="map-hint" id="map-hint">Click an anomaly to inspect sources &amp; grade it. Click the map to check nearby activity.</div>
           <div class="map-legend" id="map-legend">
             <div class="legend-items" id="legend-items"></div>
             <div class="map-nonspatial" id="map-nonspatial"></div>
@@ -248,6 +249,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
-  <script src="/app.js?v=20261233"></script>
+  <script src="/app.js?v=202612316"></script>
 </body>
 </html>

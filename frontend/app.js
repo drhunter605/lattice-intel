@@ -22,6 +22,7 @@
     loading: true,
     collectRunning: false,
     collectProgress: '',
+    alertFeedback: {},
     brief: null,
     briefMode: null,
     briefLoading: false,
@@ -904,13 +905,21 @@
     ).join('');
   }
 
+  function verdictPillHtml(verdict) {
+    if (!verdict) return '';
+    const labels = { useful: 'Useful', false_positive: 'Noise', gap: 'Gap' };
+    const cls = verdict === 'useful' ? 'is-useful' : (verdict === 'false_positive' ? 'is-noise' : 'is-gap');
+    return `<span class="verdict-pill ${cls}">${esc(labels[verdict] || verdict)}</span>`;
+  }
+
   function alertCardHtml(alert, compact = false) {
     const selected = alert.id === state.selectedId;
+    const fb = state.alertFeedback && state.alertFeedback[alert.id];
     const classes = ['alert-card', `tier-${alert.tier}`, selected ? 'is-selected' : ''].join(' ').trim();
     const why = compact ? '' : `<span class="alert-why">${esc(alert.summary)}</span>`;
     return `
       <button class="${classes}" type="button" data-alert-id="${esc(alert.id)}" aria-pressed="${selected ? 'true' : 'false'}">
-        <span class="alert-top"><span class="tier-chip ${alert.tier === 'multi-source' ? 'multi-source' : 'unconfirmed'}">${alert.tier === 'multi-source' ? '<i></i>Multi-source' : 'Unconfirmed'}</span><span class="alert-score">${esc(alert.score)}<small>/100</small></span></span>
+        <span class="alert-top"><span class="tier-chip ${alert.tier === 'multi-source' ? 'multi-source' : 'unconfirmed'}">${alert.tier === 'multi-source' ? '<i></i>Multi-source' : 'Unconfirmed'}</span>${verdictPillHtml(fb && fb.verdict)}<span class="alert-score">${esc(alert.score)}<small>/100</small></span></span>
         <span class="alert-title">${esc(alert.title)}</span>
         <span class="alert-loc">${ICON_PIN}${esc(alert.location_name)}</span>
         <span class="alert-sources">${sourceTagsHtml(alert)}</span>
@@ -2003,6 +2012,16 @@
           <h3>Collection gaps</h3>
           <ul class="detail-gaps">${gaps.map((gap) => `<li>${esc(gap)}</li>`).join('')}</ul>
           <p class="caveat-line">${esc(caveat)}</p>
+        </section>
+
+        <section class="detail-section">
+          <h3>Analyst triage ${verdictPillHtml(state.alertFeedback && state.alertFeedback[alert.id] && state.alertFeedback[alert.id].verdict)}</h3>
+          <p class="assessment-note">Grade this lead to separate signal from noise over time.</p>
+          <div class="triage-verdict-row" role="group" aria-label="Grade this lead">
+            <button class="triage-btn is-useful${(state.alertFeedback?.[alert.id]?.verdict === 'useful') ? ' is-active' : ''}" type="button" data-action="rate-alert" data-verdict="useful" data-alert-id="${esc(alert.id)}">Useful</button>
+            <button class="triage-btn is-noise${(state.alertFeedback?.[alert.id]?.verdict === 'false_positive') ? ' is-active' : ''}" type="button" data-action="rate-alert" data-verdict="false_positive" data-alert-id="${esc(alert.id)}">False alarm</button>
+            <button class="triage-btn is-gap${(state.alertFeedback?.[alert.id]?.verdict === 'gap') ? ' is-active' : ''}" type="button" data-action="rate-alert" data-verdict="gap" data-alert-id="${esc(alert.id)}">Data gap</button>
+          </div>
         </section>
 
         <div class="lead-actions">
@@ -4434,12 +4453,44 @@
     }
   }
 
+  async function loadAlertFeedback() {
+    try {
+      const resp = await fetchJSON(`/api/alerts/feedback?mode=${state.mode}`);
+      state.alertFeedback = (resp && resp.feedback) || {};
+    } catch (_err) {
+      state.alertFeedback = state.alertFeedback || {};
+    }
+  }
+
+  async function saveAlertVerdict(alertId, verdict) {
+    if (!alertId || !verdict) return;
+    try {
+      const resp = await fetch(`/api/alerts/${encodeURIComponent(alertId)}/feedback?mode=${state.mode}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ feedback: verdict, note: '' }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const payload = await resp.json();
+      if (payload && payload.item) {
+        state.alertFeedback = { ...state.alertFeedback, [alertId]: payload.item };
+      }
+      renderFeeds();
+      renderDetail();
+      const label = verdict === 'useful' ? 'Useful' : (verdict === 'false_positive' ? 'False alarm' : 'Data gap');
+      showToast(`Lead marked: ${label}`, 'success');
+    } catch (_err) {
+      showToast('Could not save triage verdict', 'warn');
+    }
+  }
+
   async function loadOverview(keepSelection = false) {
     state.loading = true;
     const workspace = $('#workspace');
     workspace.classList.add('is-busy');
     try {
       const data = await fetchJSON(`/api/overview?mode=${state.mode}`);
+      await loadAlertFeedback();
       applyOverview(data, keepSelection);
     } finally {
       state.loading = false;
@@ -4924,6 +4975,9 @@
         }
       }
       if (action.dataset.action === 'open-brief') setView('brief');
+      if (action.dataset.action === 'rate-alert') {
+        saveAlertVerdict(action.dataset.alertId, action.dataset.verdict);
+      }
     });
     $('#brief-layout')?.addEventListener('click', (event) => {
       const printButton = event.target.closest('#print-brief-btn');

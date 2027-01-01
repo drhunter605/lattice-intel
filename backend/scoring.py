@@ -327,6 +327,12 @@ def _make_alert(
         rationale.append(
             f"Point signals span {max_pair_km:.1f} km (proximity bonus {proximity:+d})."
         )
+    deduped_total = sum(int(e["raw"].get("_deduped_count", 0) or 0) for e in point_events)
+    if deduped_total > 0:
+        rationale.append(
+            f"Collapsed {deduped_total} duplicate mirrored report(s) of the same physical "
+            "event so overlapping feeds do not double-count."
+        )
     rationale.append(
         f"Timeline: {format_duration(span)} between first and latest contributing signal; "
         f"newest is {humanize_age(int(newest_age))} (recency bonus {recency:+d})."
@@ -473,6 +479,97 @@ def _make_context_alert(
     }
 
 
+def _extract_icao24(event: dict[str, Any]) -> str:
+    raw = event.get("raw") or {}
+    for key in ("icao24", "hex"):
+        val = str(raw.get(key) or "").strip().lower()
+        if val:
+            return val
+    return ""
+
+
+def _extract_mag(event: dict[str, Any]) -> float | None:
+    raw = event.get("raw") or {}
+    for key in ("mag", "magnitude"):
+        val = raw.get(key)
+        if val is not None:
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _deduplicate_physical_events(point_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse mirrored reports of the same physical event across overlapping feeds.
+
+    - Seismic (e.g. USGS + EMSC): within 30 km, 120 s, and magnitude delta <= 0.5.
+    - Air (e.g. OpenSky + adsb.fi + adsb.lol): matching ICAO24/hex within 120 s.
+    """
+    ordered = sorted(point_events, key=lambda e: e["observed_at"].timestamp(), reverse=True)
+    kept: list[dict[str, Any]] = []
+    air_seen: dict[str, list[dict[str, Any]]] = {}
+    seismic_kept: list[dict[str, Any]] = []
+
+    for event in ordered:
+        category = event.get("category")
+        ts = event["observed_at"].timestamp()
+
+        if category == "air":
+            icao = _extract_icao24(event)
+            if icao:
+                matches = air_seen.get(icao) or []
+                dup = next(
+                    (
+                        m
+                        for m in matches
+                        if m["source"] != event["source"]
+                        and abs(m["observed_at"].timestamp() - ts) <= 120.0
+                    ),
+                    None,
+                )
+                if dup is not None:
+                    dup["raw"] = dict(dup["raw"])
+                    dup["raw"]["_deduped_count"] = int(dup["raw"].get("_deduped_count", 0)) + 1
+                    merged = sorted(set(dup["raw"].get("_merged_sources", [dup["source"]])) | {event["source"]})
+                    dup["raw"]["_merged_sources"] = merged
+                    continue
+                air_seen.setdefault(icao, []).append(event)
+            kept.append(event)
+            continue
+
+        if category == "seismic":
+            mag = _extract_mag(event)
+            dup = None
+            for existing in seismic_kept:
+                if existing["source"] == event["source"]:
+                    continue
+                if abs(existing["observed_at"].timestamp() - ts) > 120.0:
+                    continue
+                ex_mag = _extract_mag(existing)
+                if mag is not None and ex_mag is not None and abs(mag - ex_mag) > 0.5:
+                    continue
+                if (
+                    haversine_km(existing["lat"], existing["lon"], event["lat"], event["lon"])
+                    <= 30.0
+                ):
+                    dup = existing
+                    break
+            if dup is not None:
+                dup["raw"] = dict(dup["raw"])
+                dup["raw"]["_deduped_count"] = int(dup["raw"].get("_deduped_count", 0)) + 1
+                merged = sorted(set(dup["raw"].get("_merged_sources", [dup["source"]])) | {event["source"]})
+                dup["raw"]["_merged_sources"] = merged
+                continue
+            seismic_kept.append(event)
+            kept.append(event)
+            continue
+
+        kept.append(event)
+
+    return kept
+
+
 def build_alerts_from_events(
     event_rows: list[sqlite3.Row],
     now: datetime | None = None,
@@ -499,10 +596,12 @@ def build_alerts_from_events(
         and event["lat"] is not None
         and event["lon"] is not None
     ]
+    point_ids = {event["id"] for event in point_events}
+    point_events = _deduplicate_physical_events(point_events)
     context_events = [
         event
         for event in events
-        if event["category"] in CONTEXT_CATEGORIES and event not in point_events
+        if event["category"] in CONTEXT_CATEGORIES and event["id"] not in point_ids
     ]
 
     clusters = _cluster_points(

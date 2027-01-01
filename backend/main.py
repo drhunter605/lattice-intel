@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -17,7 +18,13 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .brief import build_brief
 from .config import FRONTEND_DIR, PIR
-from .db import count_watchlist, get_snapshot, list_watchlist
+from .db import (
+    count_watchlist,
+    get_snapshot,
+    list_alert_feedback,
+    list_watchlist,
+    set_alert_feedback,
+)
 from .exposure import build_area_exposure
 from .ingest import get_live_dynamic_regions, get_overview, run_live_ingest
 from .normalize import to_iso, utcnow
@@ -61,6 +68,7 @@ app = FastAPI(
     ),
     lifespan=_lifespan,
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 def _access_password() -> str:
@@ -453,6 +461,26 @@ def snapshot_raw(snapshot_hash: str, mode: str = Query("demo", pattern="^(demo|l
         raise HTTPException(status_code=404, detail="Snapshot not found")
     content, content_type = result
     return Response(content=content, media_type=content_type)
+
+
+@app.get("/api/alerts/feedback")
+def alerts_feedback_list(mode: str = Query("live", pattern="^(demo|live)$")) -> dict:
+    """Return saved analyst triage verdicts keyed by alert_id."""
+    return {"mode": mode, "feedback": list_alert_feedback(mode)}
+
+
+@app.post("/api/alerts/{alert_id}/feedback")
+def alerts_feedback_set(
+    alert_id: str,
+    payload: FeedbackRequest,
+    mode: str = Query("live", pattern="^(demo|live)$"),
+) -> dict:
+    """Save analyst triage feedback ('useful', 'false_positive', 'gap') for an alert."""
+    try:
+        saved = set_alert_feedback(mode, alert_id, payload.feedback, payload.note)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "item": saved}
 
 
 @app.get("/api/meta")
