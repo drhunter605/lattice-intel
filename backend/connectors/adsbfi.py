@@ -9,6 +9,7 @@ Part 6 guard at the 30-minute cadence.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -25,6 +26,9 @@ ADSB_FI_ENDPOINT = "https://opendata.adsb.fi/api/v2/lat/{lat:.4f}/lon/{lon:.4f}/
 ADSB_FI_RADIUS_NM = 100
 # The AOI corners are about 180 NM from the AOI center.
 ADSB_FI_AOI_RADIUS_NM = 180
+# adsb.fi allows 1 public request per second per IP. Failed 429 responses
+# count toward a temporary IP restriction, so zone requests are paced.
+ZONE_REQUEST_SPACING_SECONDS = 1.1
 
 
 def adsbfi_zones() -> list[dict[str, Any]]:
@@ -152,6 +156,8 @@ def fetch_adsbfi_flights(client: HttpClient, now: datetime | None = None) -> Con
     failures: list[str] = []
     zones = adsbfi_zones()
     for index, zone in enumerate(zones):
+        if index and ZONE_REQUEST_SPACING_SECONDS > 0:
+            time.sleep(ZONE_REQUEST_SPACING_SECONDS)
         endpoint = ADSB_FI_ENDPOINT.format(
             lat=float(zone["lat"]), lon=float(zone["lon"]), dist=int(zone["dist"])
         )

@@ -92,7 +92,8 @@ def test_opensky_connector_filters_to_possible_military_or_emergency():
     assert by_hex["abc123"].confidence_tier == "unconfirmed"
 
 
-def test_adsbfi_connector_uses_db_flag_and_emergency_fields():
+def test_adsbfi_connector_uses_db_flag_and_emergency_fields(monkeypatch):
+    monkeypatch.setattr("backend.connectors.adsbfi.ZONE_REQUEST_SPACING_SECONDS", 0)
     payload = {
         "now": NOW.timestamp(),
         "aircraft": [
