@@ -83,7 +83,7 @@ The **Part 8** tab shows the hero summary, gaps, mobile dashboard alerts with th
 ## Limits and honest gaps
 
 - **NEXRAD covers CONUS only.** The four target stations are US range, port, and airfield sites. The Strait of Hormuz has no NEXRAD coverage.
-- **OpenSky and adsb.fi are live flight connectors.** They report only contacts flagged as possible military (database flag or callsign heuristic) or emergency-squawk/emergency-state aircraft, within 50 km / 60 min of a radar return. A contact is a collection cue, not a confirmed diversion or mission. Demo covers the air domain with a synthetic flight row.
+- **OpenSky and adsb.fi are live flight connectors.** They report only airborne contacts flagged as possible military/government (database flag or callsign heuristic) or emergency-squawk/emergency-state aircraft, within 50 km / 60 min of a radar return. Aircraft on the ground are ignored unless they declare an emergency. The adsb.fi AOI zone uses a 180 NM radius; radar station zones stay at 100 NM. A contact is a collection cue, not a confirmed diversion or mission. Demo covers the air domain with a synthetic flight row.
 - **GDELT has no point geometry.** The PIR GDELT query is Hormuz-scoped, so a GDELT row does not align with CONUS radar stations. Any GDELT match is AOI-scoped by time only.
 - **Weather context is an alert-name gate.** Active precipitation and storm keywords suppress a candidate. Clear NWS context is not proof that no rain exists.
 - **One radar station cannot triangulate a return.** Lat/lon is derived from site, azimuth, and gate range; it is not a multi-radar fix.

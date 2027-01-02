@@ -84,7 +84,7 @@ The **Part 7** tab shows the hero summary, gaps, mobile dashboard alerts with th
 ## Demo and live behaviour
 
 - **Demo** seeds 30 synthetic baseline days for GNSS, pressure, and seismic metrics, quiet Kp/Dst context, one aligned cluster (`rf`, `pressure`, `air`, `maritime`, `thermal`, `news`), and one far single-source seismic anomaly. Result: 188 observations, 3 ready baselines, 3 flagged physical anomalies, **1 promoted alert, 1 suppressed candidate**. The base demo and Part 7 seed markers are refreshed together so the aligned cluster stays stable.
-- **Live** starts with 0 observations, 0 baselines, 0 alerts, and 0 suppressed candidates. Pressing **Collect live** polls the wired free feeds, logs Kp, Dst, seismic, and pressure readings, and stores OpenSky/adsb.fi possible military or emergency-squawk contacts as unconfirmed `air` events. The demo dataset never mixes with live data.
+- **Live** starts with 0 observations, 0 baselines, 0 alerts, and 0 suppressed candidates. Pressing **Collect live** polls the wired free feeds, logs Kp, Dst, seismic, and pressure readings, and stores OpenSky/adsb.fi possible military/government or emergency-squawk airborne contacts as unconfirmed `air` events. The demo dataset never mixes with live data.
 
 ## Tests
 
@@ -93,7 +93,7 @@ The **Part 7** tab shows the hero summary, gaps, mobile dashboard alerts with th
 ## Limits and honest gaps
 
 - **Local GNSS/ionospheric summary (IGS/EPOS) is a stub.** Live local RF anomaly readings have no wired free feed yet; SWPC Kp and Dst are global storm context only. Demo supplies synthetic local scintillation.
-- **OpenSky and adsb.fi are live flight connectors.** They report only contacts flagged as possible military (database flag or callsign heuristic) or emergency-squawk/emergency-state aircraft, over the PIR AOI and radar station zones. A contact is a collection cue, not a confirmed diversion or mission.
+- **OpenSky and adsb.fi are live flight connectors.** They report only contacts flagged as possible military/government (database flag or callsign heuristic) or emergency-squawk/emergency-state aircraft, over the PIR AOI and radar station zones. Aircraft on the ground are ignored unless they declare an emergency. The adsb.fi AOI zone uses a 180 NM radius to cover the AOI corners; radar station zones stay at 100 NM. A contact is a collection cue, not a confirmed diversion or mission.
 - **No live AIS poll.** Maritime correlation reuses existing Part 3 AIS anomaly/track rows. These are empty in live mode until a free AIS track is stored; demo AIS is synthetic.
 - **Open-Meteo pressure is model output**, not a local barometer. Weather-front disconfirmation uses supplied wind speed and precipitation fields when present.
 - **GDELT has no point geometry.** A GDELT match is AOI-scoped and time-window only; it cannot establish a point location.

@@ -55,7 +55,7 @@ def classify_flight(
     diverted = emergency_state or squawk_text in EMERGENCY_SQUAWKS
     reasons: list[str] = []
     if military_db:
-        reasons.append("military database flag")
+        reasons.append("military/government database flag")
     if military_callsign:
         reasons.append(f"military-style callsign prefix {matched_prefix}")
     if emergency_state:
@@ -91,15 +91,19 @@ def make_flight_event(
     lon: float | None = None,
     altitude_label: str = "",
     speed_label: str = "",
+    on_ground: bool = False,
     extra: dict[str, Any] | None = None,
 ) -> NormalizedEvent | None:
-    """Build a point event for a military or emergency-squawk ADS-B contact."""
+    """Build a point event for a military/government or emergency ADS-B contact."""
     if lat is None or lon is None:
         return None
     flags = classify_flight(
         callsign=callsign, squawk=squawk, emergency=emergency, db_flags=db_flags
     )
     if not (flags["military"] or flags["diverted"]):
+        return None
+    # Parked or taxiing aircraft are not flight cues unless they declare an emergency.
+    if on_ground and not flags["diverted"]:
         return None
     hex_id = str(icao24 or "").strip().lower()
     if not hex_id:
@@ -140,6 +144,7 @@ def make_flight_event(
         "matched_prefix": flags["matched_prefix"],
         "altitude": altitude_label,
         "speed": speed_label,
+        "on_ground": bool(on_ground),
         "zone": zone,
         "heuristic": True,
         "note": "ADS-B contact is a collection cue, not confirmation of mission or diversion.",

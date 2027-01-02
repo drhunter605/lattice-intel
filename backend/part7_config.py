@@ -271,10 +271,10 @@ PROXY_SOURCES: list[dict[str, object]] = [
         "domain": "air",
         "status": "wired",
         "cost_usd": 0,
-        "access": "Keyless adsb.fi v2 API; polled every 30 min through fetch_with_guard around the PIR AOI and four radar stations; personal non-commercial use",
+        "access": "Keyless adsb.fi v2 API; polled every 30 min through fetch_with_guard around the PIR AOI (180 NM radius) and four radar stations (100 NM radius); personal non-commercial use",
         "license": "Personal, non-commercial; verify terms",
         "waveform_free": True,
-        "note": "Live flight connector. Flags the adsb.fi military database bit, military-style callsign prefixes, emergency states, and emergency squawks. Personal non-commercial use only.",
+        "note": "Live flight connector. Flags the adsb.fi military/government database bit, military-style callsign prefixes, emergency states, and emergency squawks. Ignores aircraft on the ground unless they declare an emergency. Personal non-commercial use only.",
     },
     {
         "id": "part3_ais_gate",

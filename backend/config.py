@@ -266,8 +266,9 @@ SOURCE_CATALOG = [
         "url": "https://opensky-network.org/",
         "note": (
             "2026 ADS-B override. Live Part 7/8 flight connector over the PIR AOI and "
-            "radar station boxes; only possible military or emergency-squawk contacts "
-            "become events. Part 4 platform slot remains reference."
+            "radar station boxes; only possible military/government or emergency-squawk "
+            "contacts in the air become events. Aircraft on the ground are ignored "
+            "unless they declare an emergency. Part 4 platform slot remains reference."
         ),
     },
     {
@@ -283,9 +284,10 @@ SOURCE_CATALOG = [
         "url": "https://adsb.fi/",
         "note": (
             "2026 ADS-B override. Live Part 7/8 flight connector around the PIR AOI "
-            "and radar stations; only contacts with the military database flag, "
-            "military-style callsigns, or emergency squawks/states become events. "
-            "Personal non-commercial use only. Part 4 platform slot remains reference."
+            "(180 NM radius) and radar stations (100 NM radius); only contacts in the "
+            "air with the military/government database flag, military-style callsigns, "
+            "or emergency squawks/states become events. Personal non-commercial use "
+            "only. Part 4 platform slot remains reference."
         ),
     },
     {
