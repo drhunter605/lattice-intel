@@ -89,19 +89,22 @@ SOURCE_CATALOG = [
     {
         "id": "firms_viirs",
         "name": "NASA FIRMS",
-        "feed": "VIIRS 375 m NRT area CSV, or keyless NOAA-20 global 24h CSV",
+        "feed": "VIIRS 375 m NRT area CSV, or keyless NOAA-20 + NOAA-21 VIIRS and MODIS global 24h CSVs",
         "category": "thermal",
         "role": "Thermal anomaly proxy",
         "status": "wired",
-        "auth": "FIRMS_MAP_KEY (free, optional); keyless NOAA-20 global 24h CSV fallback",
-        "cadence": "Poll 30 min; keyless fallback uses a 6-hour client cache (~6.7 MB)",
+        "auth": "FIRMS_MAP_KEY (free, optional); keyless global 24h CSV fallback (NOAA-20, NOAA-21, MODIS)",
+        "cadence": "Poll 30 min; keyless fallback uses a 6-hour client cache (~6.5 MB per VIIRS file, ~0.6 MB MODIS)",
         "license": "NASA open data",
         "url": "https://firms.modaps.eosdis.nasa.gov/",
         "note": (
-            "Hotspots are clustered within 20 km and 2 h. The keyless global file "
-            "feeds automatic regions from significant clusters outside the static "
-            "packs (3+ hotspots or FRP >= 15 MW). A thermal hit is never classified "
-            "as a strike; it can be fire, flare, or industry."
+            "Hotspots from NOAA-20 VIIRS, NOAA-21 VIIRS, and MODIS are merged and "
+            "clustered within 20 km and 2 h. Low-confidence detections under 5 MW are "
+            "dropped from the global view. Global clusters are kept at 2+ hotspots or "
+            "FRP >= 8 MW (low-confidence-only clusters need 15+ MW), ranked by size, "
+            "and capped at 200. Automatic regions use clusters of 8+ hotspots or "
+            "FRP >= 30 MW. A thermal hit is never classified as a strike; it can be "
+            "fire, flare, or industry."
         ),
     },
     {
@@ -760,10 +763,13 @@ for _item in SOURCE_CATALOG:
 
 SOURCE_BY_ID = {item["id"]: item for item in SOURCE_CATALOG}
 
-# Context-only feeds shown in live view and brief; they never add to alert scores.
+# Global context feeds shown in the live view and brief. These rows never add
+# to Part 1 alert scores. Global FIRMS clusters are included so fires outside
+# the static packs show on the map and in the brief; automatic regions still
+# come from the Part 1 dynamic-region rules.
 LIVE_CONTEXT_SOURCES = (
-    "portwatch", "reliefweb", "noaa_ndbc", "noaa_coops", "faa_nas",
-    "norfolk_cad",
+    "firms_viirs", "portwatch", "reliefweb", "noaa_ndbc", "noaa_coops",
+    "faa_nas", "norfolk_cad",
 )
 
 # Part 2 multi-INT register. Wired here means it runs in the live loop; every

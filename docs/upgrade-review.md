@@ -36,7 +36,7 @@ Wired in `run_live_ingest` as of this review:
 
 | Feed | State and limit |
 |---|---|
-| NASA FIRMS VIIRS | Keyless global 24h CSV plus local Hormuz events; significant global clusters form the top 3 automatic regions. |
+| NASA FIRMS VIIRS + MODIS | Keyless global 24h CSVs (NOAA-20, NOAA-21, MODIS) plus local Hormuz events; significant global clusters form the top 3 automatic regions and appear as map context. |
 | USGS and EMSC | Global M2.5+ events, last 24 h. USGS 58 and EMSC 220 events in the reviewed run. |
 | GDELT DOC 2.0 | Hormuz-only query; 40 AOI-scoped wire items; no point geometry. |
 | Georgia Tech IODA | Country-level outage events for Iran, UAE, Oman; returned empty in the reviewed run. |

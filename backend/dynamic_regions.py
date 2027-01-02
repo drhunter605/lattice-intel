@@ -40,7 +40,8 @@ def _region_limit() -> int:
 
 
 MAX_ACTIVE_REGIONS = _region_limit()
-THERMAL_STRONG_HOTSPOTS = 12
+THERMAL_STRONG_HOTSPOTS = 8
+THERMAL_STRONG_FRP_MW = 30.0
 SEISMIC_STRONG_EVENTS = 4
 SEISMIC_STRONG_MAGNITUDE = 5.5
 REGION_TTL_HOURS = 24.0
@@ -323,7 +324,10 @@ def _shape_cluster(
     sources = sorted({item["source"] for item in cluster} | {item["source"] for item in attached})
     event_ids = sorted(core_ids | {item["id"] for item in attached})
 
-    thermal_strong = hotspots >= THERMAL_STRONG_HOTSPOTS
+    thermal_strong = (
+        hotspots >= THERMAL_STRONG_HOTSPOTS
+        or max_frp >= THERMAL_STRONG_FRP_MW
+    )
     seismic_strong = (
         len(seismic) >= SEISMIC_STRONG_EVENTS
         or max_magnitude >= SEISMIC_STRONG_MAGNITUDE
@@ -335,7 +339,8 @@ def _shape_cluster(
             20
             + min(30, hotspots * 2)
             + min(10, (len(thermal) - 1) * 3)
-            + (15 if thermal_strong else 0),
+            + min(10, int(max_frp / 10.0))
+            + (20 if thermal_strong else 0),
         )
     seismic_score = 0
     if seismic:
@@ -401,7 +406,7 @@ def _shape_cluster(
     ]
     if thermal:
         rationale.append(
-            f"Thermal: {len(thermal)} FIRMS VIIRS cluster(s), {hotspots} hotspot(s), "
+            f"Thermal: {len(thermal)} FIRMS thermal cluster(s), {hotspots} hotspot(s), "
             f"max FRP {max_frp:.1f} MW (component score {thermal_score})."
         )
     if seismic:

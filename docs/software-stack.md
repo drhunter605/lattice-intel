@@ -18,7 +18,7 @@ The build spec maps classified software layers to open-source replacements. This
 
 | Proxy area | Spec source | Status |
 |---|---|---|
-| Thermal / strike warning | NASA FIRMS VIIRS 375 m | **Wired** (optional free `FIRMS_MAP_KEY`; keyless NOAA-20 global 24h CSV fallback). Never treated as a strike. |
+| Thermal / strike warning | NASA FIRMS VIIRS 375 m + MODIS 1 km | **Wired** (optional free `FIRMS_MAP_KEY`; keyless NOAA-20 + NOAA-21 VIIRS and MODIS global 24h CSV fallback). Never treated as a strike. |
 | Seismic cross-reference | USGS Earthquake Catalog | **Wired**, keyless, M2.5+ in AOI. Weak corroboration in this tectonic AOI. |
 | Internet / grid disruption | Georgia Tech IODA | **Wired**, keyless, country-level BGP/network outage events for IRN, ARE, OMN. |
 | Internet disruption (second feed) | Cloudflare Radar; Georgia Tech IODA | **Part 9:** IODA is wired as the outage proxy and logs availability context; Cloudflare Radar stays a stub until a free token is supplied. See [part9.md](part9.md). |

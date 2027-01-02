@@ -130,7 +130,7 @@ Abbreviated example:
 
 ## Connector behavior
 
-- **FIRMS:** If `FIRMS_MAP_KEY` is set, request the VIIRS SNPP NRT area CSV for the AOI. If it is empty, request the keyless NOAA-20 VIIRS global 24-hour CSV with a 6-hour cache and filter it to the AOI. Keep rows inside the bbox and lookback window (plus two hours of margin), then group hotspots within 20 km and 2 hours into one thermal cluster. A single hotspot is still a thermal anomaly, not a strike.
+- **FIRMS:** If `FIRMS_MAP_KEY` is set, request the VIIRS SNPP NRT area CSV for the AOI. If it is empty, request the keyless global 24-hour CSVs for NOAA-20 VIIRS, NOAA-21 VIIRS, and MODIS with a 6-hour cache. Merge rows from all three sources, keep rows inside the lookback window (plus two hours of margin), then group hotspots within 20 km and 2 hours into one thermal cluster. Inside the AOI every cluster stays local, including single hotspots. Outside the AOI, low-confidence detections under 5 MW are dropped; global clusters are kept at 2+ hotspots or FRP >= 8 MW (low-confidence-only clusters need 15+ MW), ranked by size, and capped at 200. Global FIRMS clusters also appear as map and brief context. Automatic regions treat 8+ hotspots or FRP >= 30 MW as a strong thermal cluster. A single hotspot is still a thermal anomaly, not a strike.
 - **USGS:** Query ComCat GeoJSON for M2.5+ inside the AOI bbox in the last 24 hours, up to 50 events. No key.
 - **GDELT:** Query DOC 2.0 article list for 24 hours, up to 40 records. Retry once after six seconds on HTTP 429. Keep only `http(s)` URLs with a title and a valid `seendate`. Deduplicate by URL. All items are AOI-scoped.
 - **IODA:** Query v2 `/outages/events` for `IRN`, `ARE`, and `OMN` over 24 hours. Keep only country-level events (drop `geoasn` children). All items are AOI-scoped.
@@ -266,7 +266,7 @@ Both the HTML sections and the Markdown rendition use the same sections. The dem
 
 ## Failure behavior and limits
 
-- **Missing FIRMS key:** FIRMS uses the keyless NOAA-20 global 24h CSV fallback. If that file has no AOI hotspots, the run is `empty` and no synthetic thermal data is substituted.
+- **Missing FIRMS key:** FIRMS uses the keyless NOAA-20 + NOAA-21 VIIRS and MODIS global 24h CSV fallback. If those files have no AOI hotspots, the run is `empty` and no synthetic thermal data is substituted.
 - **GDELT 429:** one automatic retry after six seconds. A second 429 becomes an `error` run with a clear message.
 - **Empty feed:** recorded as `empty`. It is not treated as evidence that nothing happened.
 - **SWPC unavailable or stale:** Kp becomes `unknown` or `stale`; the geomagnetic filter is inactive and the gap is shown. The filter never fails open as a jamming confirmation.

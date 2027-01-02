@@ -586,7 +586,7 @@ def get_overview(mode: str = "demo") -> dict[str, Any]:
             mode,
             since_hours=LIVE_CONTEXT_LOOKBACK_HOURS,
             now=now,
-            limit=200,
+            limit=400,
             scope="global",
             sources=list(LIVE_CONTEXT_SOURCES),
         )

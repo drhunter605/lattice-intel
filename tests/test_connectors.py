@@ -2,8 +2,10 @@ from datetime import datetime, timedelta, timezone
 
 from backend.connectors.firms import (
     FIRMS_KEYLESS_CSV_URL,
+    FIRMS_KEYLESS_CSV_URLS,
     fetch_firms,
     normalize_firms_csv,
+    normalize_firms_csv_sources,
 )
 from backend.connectors.gdelt import normalize_gdelt_articles
 from backend.connectors.ioda import normalize_ioda_payload
@@ -45,9 +47,16 @@ def test_firms_without_key_uses_keyless_global_csv(monkeypatch):
         ]
     )
 
+    header = (
+        "latitude,longitude,bright_ti4,scan,track,acq_date,acq_time,satellite,"
+        "confidence,version,bright_ti5,frp,daynight"
+    )
+
     class FakeResponse:
         status_code = 200
-        text = csv_text
+
+        def __init__(self, text):
+            self.text = text
 
     class FakeClient:
         def __init__(self):
@@ -55,7 +64,7 @@ def test_firms_without_key_uses_keyless_global_csv(monkeypatch):
 
         def fetch_with_guard(self, provider, url, params, ttl_s):
             self.calls.append((provider, url, params, ttl_s))
-            return FakeResponse()
+            return FakeResponse(csv_text if url == FIRMS_KEYLESS_CSV_URL else header)
 
     client = FakeClient()
     result = fetch_firms(client, NOW)
@@ -64,10 +73,40 @@ def test_firms_without_key_uses_keyless_global_csv(monkeypatch):
     assert result.events[0].category == "thermal"
     assert result.events[0].raw["hotspots"] == 2
     assert "keyless" in result.message
-    assert len(client.calls) == 1
-    assert client.calls[0][0] == "firms_viirs"
-    assert client.calls[0][1] == FIRMS_KEYLESS_CSV_URL
-    assert client.calls[0][3] == 6 * 3600
+    assert len(client.calls) == len(FIRMS_KEYLESS_CSV_URLS)
+    assert [call[1] for call in client.calls] == list(FIRMS_KEYLESS_CSV_URLS)
+    assert all(call[0] == "firms_viirs" for call in client.calls)
+    assert all(call[3] == 6 * 3600 for call in client.calls)
+
+
+def test_firms_merges_satellites_and_maps_modis_confidence():
+    header = (
+        "latitude,longitude,bright_ti4,acq_date,acq_time,satellite,confidence,frp"
+    )
+    n20 = "\n".join(
+        [
+            header,
+            "26.57,56.38,330,2026-12-29,1100,N20,h,6.0",
+            "10.00,10.00,330,2026-12-29,1100,N20,n,1.0",
+        ]
+    )
+    modis = "\n".join(
+        [
+            "latitude,longitude,brightness,acq_date,acq_time,satellite,confidence,frp",
+            "26.58,56.39,330,2026-12-29,1105,A,90,7.0",
+            "12.00,12.00,330,2026-12-29,1105,A,90,9.0",
+        ]
+    )
+    events = normalize_firms_csv_sources([n20, modis], NOW, global_mode=True)
+    by_scope = {scope: [event for event in events if event.scope == scope] for scope in ("local", "global")}
+    assert len(by_scope["local"]) == 1
+    local = by_scope["local"][0]
+    assert local.raw["hotspots"] == 2
+    assert local.raw["confidence_counts"] == {"high": 2}
+    assert "VIIRS + MODIS" in local.title
+    assert len(by_scope["global"]) == 1
+    assert by_scope["global"][0].raw["satellites"] == ["Aqua MODIS"]
+    assert by_scope["global"][0].title.startswith("MODIS thermal anomaly")
 
 
 def test_usgs_geojson_normalization():

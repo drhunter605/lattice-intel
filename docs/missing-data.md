@@ -26,7 +26,7 @@ unavailable. No synthetic row is used to fill a live gap.
 
 | Source | Proxy used | What was checked | Limits |
 |---|---|---|---|
-| NASA FIRMS (`firms_viirs`) | Keyless NOAA-20 VIIRS global 24h CSV: `https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_24h.csv` | HTTP 200 with real rows (about 6.7 MB, 81,640 rows). The keyless Suomi NPP CSV path returned only a header. The global 24h file is filtered to the AOI and 24-hour lookback, then clustered as before. It uses a 6-hour cache. A live ingest returned 8 thermal clusters and stored 7 FIRMS events inside the AOI lookback. | The global CSV is much larger than a keyed AOI query. A free `FIRMS_MAP_KEY` enables the smaller AOI-bbox area query. |
+| NASA FIRMS (`firms_viirs`) | Keyless global 24h CSVs: NOAA-20 VIIRS (`J1_VIIRS_C2_Global_24h.csv`), NOAA-21 VIIRS (`J2_VIIRS_C2_Global_24h.csv`), and MODIS (`MODIS_C6_1_Global_24h.csv`) under `https://firms.modaps.eosdis.nasa.gov/data/active_fire/` | HTTP 200 with real rows: about 6.5 MB and 79k rows per VIIRS file, about 0.6 MB and 8k rows for MODIS. The keyless Suomi NPP CSV path returned only a header. Rows from all three files are merged, filtered to the 24-hour lookback, and clustered. It uses a 6-hour cache. | The three global CSVs are larger than a keyed AOI query. A free `FIRMS_MAP_KEY` enables the smaller AOI-bbox area query. |
 
 ## Partial keyless proxy for NGA MSI (2026-12-30)
 
