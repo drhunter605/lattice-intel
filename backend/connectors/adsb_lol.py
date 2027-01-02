@@ -7,6 +7,7 @@ squawk/state become events. Data is ODbL 1.0 and requests use the Part 6 guard.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from typing import Any
 
@@ -17,6 +18,8 @@ from .base import ConnectorResult, describe_guard_failure
 
 ADSB_LOL_URL = "https://adsb.lol/"
 ADSB_LOL_ENDPOINT = "https://api.adsb.lol/v2/lat/{lat:.4f}/lon/{lon:.4f}/dist/{dist}"
+# Space zone requests so bursts do not trigger the provider rate limit.
+ZONE_REQUEST_SPACING_SECONDS = 1.1
 
 
 def normalize_adsb_lol_payload(
@@ -46,6 +49,8 @@ def fetch_adsb_lol_flights(client: HttpClient, now: datetime | None = None) -> C
     failures: list[str] = []
     zones = adsbfi_zones()
     for index, zone in enumerate(zones):
+        if index and ZONE_REQUEST_SPACING_SECONDS > 0:
+            time.sleep(ZONE_REQUEST_SPACING_SECONDS)
         endpoint = ADSB_LOL_ENDPOINT.format(
             lat=float(zone["lat"]), lon=float(zone["lon"]), dist=int(zone["dist"])
         )

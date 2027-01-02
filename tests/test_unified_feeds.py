@@ -123,7 +123,9 @@ def test_eonet_keeps_recent_point_natural_context_and_drops_polygon():
     assert event.lat == 22.1 and event.lon == -79.5
 
 
-def test_adsb_lol_uses_guard_and_flags_military_contact():
+def test_adsb_lol_uses_guard_and_flags_military_contact(monkeypatch):
+    monkeypatch.setattr("backend.connectors.adsb_lol.ZONE_REQUEST_SPACING_SECONDS", 0)
+
     class FakeResponse:
         status_code = 200
 
