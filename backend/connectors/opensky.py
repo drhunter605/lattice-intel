@@ -97,6 +97,7 @@ def normalize_opensky_states(
             continue
         baro_alt = state[7]
         velocity = state[9]
+        on_ground = bool(state[8])
         squawk = str(state[14] or "").strip()
         altitude_label = (
             f"{float(baro_alt):.0f} m" if isinstance(baro_alt, (int, float)) else ""
@@ -121,9 +122,9 @@ def normalize_opensky_states(
             lon=float(lon),
             altitude_label=altitude_label,
             speed_label=speed_label,
+            on_ground=on_ground,
             extra={
                 "origin_country": state[2],
-                "on_ground": bool(state[8]),
                 "true_track": state[10],
                 "vertical_rate": state[11],
                 "zone_id": zone.get("id"),

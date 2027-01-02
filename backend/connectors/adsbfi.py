@@ -1,9 +1,10 @@
 """adsb.fi keyless flight connector (military or diverted contacts).
 
 Polls adsb.fi v2 aircraft lists around the PIR AOI and the four Part 8 radar
-stations. The adsb.fi military database flag, military-style callsigns, and
-emergency squawks or states mark a contact. Every request uses the Part 6
-guard at the 30-minute cadence.
+stations. The adsb.fi military/government database flag, military-style
+callsigns, and emergency squawks or states mark a contact. Aircraft on the
+ground are ignored unless they declare an emergency. Every request uses the
+Part 6 guard at the 30-minute cadence.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ UTC = timezone.utc
 ADSB_FI_URL = "https://adsb.fi/"
 ADSB_FI_ENDPOINT = "https://opendata.adsb.fi/api/v2/lat/{lat:.4f}/lon/{lon:.4f}/dist/{dist}"
 ADSB_FI_RADIUS_NM = 100
+# The AOI corners are about 180 NM from the AOI center.
+ADSB_FI_AOI_RADIUS_NM = 180
 
 
 def adsbfi_zones() -> list[dict[str, Any]]:
@@ -34,7 +37,7 @@ def adsbfi_zones() -> list[dict[str, Any]]:
             "name": str(PIR["aoi_name"]),
             "lat": round(center_lat, 4),
             "lon": round(center_lon, 4),
-            "dist": ADSB_FI_RADIUS_NM,
+            "dist": ADSB_FI_AOI_RADIUS_NM,
         }
     ]
     for station in RADAR_STATIONS:
@@ -93,7 +96,9 @@ def normalize_adsbfi_payload(
         if age is not None and age > 3600:
             continue
         observed_at = now - timedelta(seconds=max(0.0, age or 0.0))
-        alt_ft = _number(item.get("alt_baro"))
+        alt_baro_raw = item.get("alt_baro")
+        on_ground = str(alt_baro_raw or "").strip().lower() == "ground"
+        alt_ft = _number(alt_baro_raw)
         if alt_ft is None:
             alt_ft = _number(item.get("alt_geom"))
         speed_kt = _number(item.get("gs"))
@@ -121,6 +126,7 @@ def normalize_adsbfi_payload(
             lon=lon,
             altitude_label=altitude_label,
             speed_label=speed_label,
+            on_ground=on_ground,
             extra={
                 "description": item.get("desc"),
                 "registration": item.get("r"),

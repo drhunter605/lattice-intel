@@ -42,7 +42,7 @@ Wired in `run_live_ingest` as of this review:
 | Georgia Tech IODA | Country-level outage events for Iran, UAE, Oman; returned empty in the reviewed run. |
 | NOAA SWPC Kp and Dst | Space-weather filter, global context only. |
 | Open-Meteo pressure, air quality, lightning | Model/gridded proxies at fixed points, not local sensors. |
-| OpenSky and adsb.fi | Air tracks around five zones; only military/emergency flagged contacts become events. |
+| OpenSky and adsb.fi | Air tracks around five zones; only airborne military/government or emergency flagged contacts become events. |
 | NEXRAD Level II, NWS alerts | CONUS-only radar and weather gate; no Hormuz coverage. |
 | FAA TFR, NWS marine | US airspace and US coastal notices only. |
 | NGA MSI | Wired, but `msi.nga.mil` returned HTTP 503 (maintenance). |
