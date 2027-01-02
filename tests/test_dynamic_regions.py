@@ -6,7 +6,12 @@ from fastapi.testclient import TestClient
 
 from backend.connectors.base import ConnectorResult
 from backend.connectors.emsc import normalize_emsc_geojson
-from backend.connectors.firms import FIRMS_KEYLESS_CSV_URL, fetch_firms, normalize_firms_csv
+from backend.connectors.firms import (
+    FIRMS_KEYLESS_CSV_URL,
+    FIRMS_KEYLESS_CSV_URLS,
+    fetch_firms,
+    normalize_firms_csv,
+)
 from backend.connectors.usgs import normalize_usgs_geojson
 from backend.db import (
     get_event_rows,
@@ -88,17 +93,22 @@ def test_keyed_firms_also_pulls_global_keyless_cluster(monkeypatch):
         def fetch_with_guard(self, provider, url, params, ttl_s):
             self.calls.append((provider, url, ttl_s))
             response = FakeResponse()
-            response.text = global_csv if url == FIRMS_KEYLESS_CSV_URL else local_csv
+            if url == FIRMS_KEYLESS_CSV_URL:
+                response.text = global_csv
+            elif url in FIRMS_KEYLESS_CSV_URLS:
+                response.text = header
+            else:
+                response.text = local_csv
             return response
 
     client = FakeClient()
     result = fetch_firms(client, NOW)
     assert result.status == "ok"
     assert {event.scope for event in result.events} == {"local", "global"}
-    assert len(client.calls) == 2
+    assert len(client.calls) == 1 + len(FIRMS_KEYLESS_CSV_URLS)
     assert client.calls[0][2] == 1800
     assert client.calls[1][1] == FIRMS_KEYLESS_CSV_URL
-    assert client.calls[1][2] == 6 * 3600
+    assert all(call[2] == 6 * 3600 for call in client.calls[1:])
 
 
 def test_global_seismic_normalizers_mark_scope_outside_static_packs():

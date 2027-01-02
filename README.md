@@ -136,7 +136,7 @@ Copy `.env.example` to `.env`. All values are optional.
 | Variable | Default | Purpose |
 |---|---|---|
 | `LATTICE_DB_PATH` | `data/lattice.db` | SQLite database path. |
-| `FIRMS_MAP_KEY` | empty | Optional free NASA FIRMS MAP_KEY. Without it, FIRMS uses the keyless NOAA-20 global 24h CSV fallback (~6.7 MB, 6-hour cache). A key enables the smaller AOI-bbox query. Get one at [firms.modaps.eosdis.nasa.gov/api/map_key](https://firms.modaps.eosdis.nasa.gov/api/map_key/). |
+| `FIRMS_MAP_KEY` | empty | Optional free NASA FIRMS MAP_KEY. Without it, FIRMS uses the keyless global 24h CSV fallback (NOAA-20 VIIRS, NOAA-21 VIIRS, and MODIS; about 13.7 MB total, 6-hour cache). A key enables the smaller AOI-bbox query. Get one at [firms.modaps.eosdis.nasa.gov/api/map_key](https://firms.modaps.eosdis.nasa.gov/api/map_key/). |
 | `GDELT_QUERY` | Hormuz / tanker / shipping terms | GDELT DOC 2.0 query string. Respect GDELT's one-request-per-five-seconds courtesy limit. |
 | `INGEST_INTERVAL_SECONDS` | `1800` | Scheduler interval. Values below 1800 are floored to 1800 by Part 6. |
 | `REQUEST_TIMEOUT_SECONDS` | `25` | HTTP client timeout per request. |
@@ -166,7 +166,7 @@ Copy `.env.example` to `.env`. All values are optional.
 
 On a database created before v0.2/v0.3, the demo seed detects missing tradecraft or Part 3 rows and re-seeds the demo dataset on startup.
 
-A typical live run from this environment returned 40 GDELT wire items, 8 FIRMS thermal clusters from the keyless NOAA-20 global 24h CSV fallback (7 stored events after upsert), no USGS events above M2.5, no IODA country event, and a quiet NOAA SWPC Kp reading (about 0.7). GDELT becomes one **unconfirmed** AOI-scoped signal group, not a multi-source alert. A single feed cannot create a multi-source tier without a located anchor. The Kp state is stored separately for the space-weather filter.
+A typical live run from this environment returned 40 GDELT wire items, 8 FIRMS thermal clusters from the keyless global 24h CSV fallback (7 stored events after upsert), no USGS events above M2.5, no IODA country event, and a quiet NOAA SWPC Kp reading (about 0.7). GDELT becomes one **unconfirmed** AOI-scoped signal group, not a multi-source alert. A single feed cannot create a multi-source tier without a located anchor. The Kp state is stored separately for the space-weather filter.
 
 ## PIR-01 and the scoring rule
 

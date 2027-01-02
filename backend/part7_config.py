@@ -295,7 +295,7 @@ PROXY_SOURCES: list[dict[str, object]] = [
         "domain": "thermal",
         "status": "reused",
         "cost_usd": 0,
-        "access": "Free NASA FIRMS MAP_KEY; already polled every 30 min through fetch_with_guard",
+        "access": "Free NASA FIRMS MAP_KEY (optional); keyless NOAA-20 + NOAA-21 VIIRS and MODIS global 24h CSV fallback; already polled every 30 min through fetch_with_guard",
         "license": "NASA open data",
         "waveform_free": True,
         "note": "Reuses Part 1 thermal events within 50 km / 60 min. A thermal hit is never a strike.",

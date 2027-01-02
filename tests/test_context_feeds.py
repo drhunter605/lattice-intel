@@ -444,8 +444,8 @@ def test_new_context_feeds_have_policies_and_catalog_rows():
     for source_id in LIVE_CONTEXT_SOURCES:
         assert SOURCE_BY_ID[source_id]["status"] == "wired"
     assert LIVE_CONTEXT_SOURCES == (
-        "portwatch", "reliefweb", "noaa_ndbc", "noaa_coops", "faa_nas",
-        "norfolk_cad",
+        "firms_viirs", "portwatch", "reliefweb", "noaa_ndbc", "noaa_coops",
+        "faa_nas", "norfolk_cad",
     )
 
 
