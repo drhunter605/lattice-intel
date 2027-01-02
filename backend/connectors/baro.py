@@ -20,6 +20,15 @@ BARO_STATIONS = [
     {"id": "bandar_abbas", "name": "Bandar Abbas", "lat": 27.183, "lon": 56.267},
     {"id": "qeshm", "name": "Qeshm", "lat": 26.850, "lon": 55.950},
     {"id": "fujairah", "name": "Fujairah", "lat": 25.120, "lon": 56.340},
+    {"id": "kyiv", "name": "Kyiv", "lat": 50.45, "lon": 30.52},
+    {"id": "odesa", "name": "Odesa", "lat": 46.48, "lon": 30.72},
+    {"id": "kharkiv", "name": "Kharkiv", "lat": 49.99, "lon": 36.23},
+    {"id": "dnipro", "name": "Dnipro", "lat": 48.46, "lon": 35.04},
+    {"id": "lviv", "name": "Lviv", "lat": 49.84, "lon": 24.03},
+    {"id": "sevastopol", "name": "Sevastopol", "lat": 44.62, "lon": 33.52},
+    {"id": "rostov", "name": "Rostov-on-Don", "lat": 47.24, "lon": 39.71},
+    {"id": "moscow", "name": "Moscow", "lat": 55.76, "lon": 37.62},
+    {"id": "saint_petersburg", "name": "Saint Petersburg", "lat": 59.94, "lon": 30.3},
 ]
 
 
@@ -157,13 +166,13 @@ def fetch_baro_pressure(client: HttpClient, now: datetime | None = None) -> Conn
     if not observations:
         return ConnectorResult(
             status="empty",
-            message="Open-Meteo returned no usable 15-minute surface pressure rows for AOI stations.",
+            message="Open-Meteo returned no usable 15-minute surface pressure rows for monitored stations.",
         )
     return ConnectorResult(
         status="ok",
         message=(
-            f"{len(observations)} AOI station surface-pressure reading(s) from keyless "
-            "Open-Meteo 15-minute data."
+            f"{len(observations)} station surface-pressure reading(s) from keyless "
+            "Open-Meteo 15-minute data (Hormuz AOI and Ukraine/Russia)."
         ),
         fetched=len(observations),
         data={"kind": "baro_pressure", "observations": observations},

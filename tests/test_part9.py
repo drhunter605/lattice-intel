@@ -226,10 +226,12 @@ def test_part9_rules_are_free_guarded_and_registered():
         "suppressed_by", "coverage_status", "confidence_score",
     ]
     assert len(MODULES) == 6
-    assert len(MONITORED_LOCATIONS) == 7
+    assert len(MONITORED_LOCATIONS) == 16
     assert len(SATELLITES) == 5
     assert {row["id"] for row in MONITORED_LOCATIONS} == {
         "AOI_HORMUZ", "BANDAR_ABBAS", "RAS_TANURA", "KVBX", "KAKQ", "KAMX", "KESX",
+        "KYIV", "ODESA", "KHARKIV", "DNIPRO", "LVIV", "SEVASTOPOL", "ROSTOV",
+        "MOSCOW", "SAINT_PETERSBURG",
     }
     assert len(PROXY_SOURCES) == 16
     assert all(source["cost_usd"] == 0 for source in PROXY_SOURCES)
@@ -241,7 +243,7 @@ def test_part9_rules_are_free_guarded_and_registered():
         assert statuses[stub] == "stub"
     assert statuses["demo_synthetic"] == "demo"
     assert all(status in {"wired", "reused"} for status in statuses.values() if status not in {"stub", "demo"})
-    assert len(PROVIDER_CONFIGS) == 44
+    assert len(PROVIDER_CONFIGS) == 45
     for provider in ("faa_tfr", "nga_msi", "nws_api", "open_meteo_air", "airnow", "open_meteo_lightning", "celestrak_gp", "noaa_goes", "noaa_drap", "ooni"):
         policy = PROVIDER_CONFIGS[provider]
         assert policy["interval_seconds"] >= 1800
@@ -405,7 +407,7 @@ def test_air_quality_and_lightning_connectors_normalize():
             }
         )
     rows = normalize_air_quality_payload(payload, NOW)
-    assert len(rows) == 7 * 3
+    assert len(rows) == len(MONITORED_LOCATIONS) * 3
     kvbx_pm = next(
         row for row in rows if row["location_id"] == "KVBX" and row["metric"] == "pm2_5"
     )
@@ -413,7 +415,7 @@ def test_air_quality_and_lightning_connectors_normalize():
     assert kvbx_pm["raw"]["persistent_high"] is True
     client = FakeClient(FakeResponse(200, payload))
     result = fetch_open_meteo_air(client, NOW)
-    assert result.status == "ok" and len(result.data["observations"]) == 21
+    assert result.status == "ok" and len(result.data["observations"]) == len(MONITORED_LOCATIONS) * 3
     provider, url, params, ttl = client.calls[0]
     assert provider == "open_meteo_air" and url == AIR_ENDPOINT and ttl == 1800
     assert params["timezone"] == "UTC" and "," in params["latitude"]
@@ -430,7 +432,7 @@ def test_air_quality_and_lightning_connectors_normalize():
             }
         )
     lrows = normalize_lightning_payload(lightning_payload, NOW)
-    assert len(lrows) == 7
+    assert len(lrows) == len(MONITORED_LOCATIONS)
     by_loc = {row["location_id"]: row for row in lrows}
     assert by_loc["KAMX"]["raw"]["active"] is True and by_loc["KAMX"]["value"] == 4.5
     assert by_loc["KVBX"]["raw"]["active"] is False
@@ -623,16 +625,27 @@ def test_ioda_empty_response_logs_availability_context_and_part9_observations(is
     assert all(row["metric"] == "ioda_availability_index" for row in rows)
 
     class IodaClient:
+        def __init__(self):
+            self.codes = []
+
         def fetch_with_guard(self, provider, url, params, ttl_s):
             assert provider == "ioda"
+            self.codes.append(params["entityCode"])
             return FakeResponse(200, {"data": []})
 
-    result = fetch_ioda(IodaClient(), NOW)
+    ioda_client = IodaClient()
+    result = fetch_ioda(ioda_client, NOW)
     assert result.status == "empty"
-    assert len(result.data["observations"]) == 3
-    assert len(log_connector_context_observations("live", result, NOW)) == 3
+    assert ioda_client.codes == ["IRN", "ARE", "OMN", "UKR", "RUS"]
+    assert len(result.data["observations"]) == 5
+    assert len(log_connector_context_observations("live", result, NOW)) == 5
     saved = list_context_observations("live", since_hours=24, now=NOW)
-    assert len(saved) == 3 and all(row["source"] == "ioda" for row in saved)
+    assert len(saved) == 5 and all(row["source"] == "ioda" for row in saved)
+    by_loc = {row["location_id"]: row for row in result.data["observations"]}
+    assert by_loc["UKR"]["lat"] == 50.45 and by_loc["UKR"]["lon"] == 30.52
+    assert by_loc["UKR"]["raw"]["region_id"] == "black_sea"
+    assert by_loc["RUS"]["location_name"] == "Russia"
+    assert "region_id" not in by_loc["IRN"]["raw"]
 
 
 def test_rolling_baseline_and_static_fallback():
@@ -821,7 +834,8 @@ def test_part9_analysis_persists_and_marks_demo_seed_synthetic(isolated_db):
     seed_part8_demo_if_needed(NOW, force=True)
     rows = build_demo_context_observations(NOW)
     upsert_context_observations("demo", rows, NOW)
-    assert len(list_context_observations("demo", since_hours=24, now=NOW)) == 67
+    expected_demo_rows = (3 + 1 + len(SATELLITES)) * len(MONITORED_LOCATIONS) + 4
+    assert len(list_context_observations("demo", since_hours=24, now=NOW)) == expected_demo_rows
     result = run_part9_analysis("demo", now=NOW)
     assert len(result["promoted_alerts"]) == 1
     assert len(list_context_alerts("demo")) == 3

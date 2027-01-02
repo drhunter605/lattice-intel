@@ -14,6 +14,7 @@ from .firms import fetch_firms
 from .gdacs import fetch_gdacs_rss
 from .gdelt import fetch_gdelt
 from .goes import fetch_noaa_goes
+from .google_news import fetch_google_news
 from .eonet import fetch_nasa_eonet
 from .ioda import fetch_ioda
 from .lightning import fetch_open_meteo_lightning
@@ -34,7 +35,7 @@ from .swpc_dst import fetch_swpc_dst
 from .usgs import fetch_usgs
 
 __all__ = [
-    "ConnectorResult", "fetch_firms", "fetch_usgs", "fetch_gdelt", "fetch_ioda",
+    "ConnectorResult", "fetch_firms", "fetch_usgs", "fetch_gdelt", "fetch_google_news", "fetch_ioda",
     "fetch_swpc_kp", "fetch_emsc", "fetch_baro_pressure", "fetch_swpc_dst",
     "fetch_nws_alerts", "fetch_nws_marine", "fetch_nexrad_level2", "fetch_opensky_flights",
     "fetch_adsbfi_flights", "fetch_adsb_lol_flights", "fetch_airnow", "fetch_faa_tfr",

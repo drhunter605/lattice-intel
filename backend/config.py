@@ -153,7 +153,25 @@ SOURCE_CATALOG = [
         "url": "https://api.gdeltproject.org/api/v2/doc/doc",
         "note": (
             "Many articles from one wire feed count as one source for tiering. "
-            "Open articles do not prove that an event occurred."
+            "Open articles do not prove that an event occurred. GDELT rate-limits "
+            "cloud egress; the Ukraine/Russia area uses keyless Google News RSS."
+        ),
+    },
+    {
+        "id": "google_news_rss",
+        "name": "Google News RSS (Ukraine/Russia war)",
+        "feed": "Google News RSS search results for the Ukraine/Russia war query",
+        "category": "news",
+        "role": "War news and narrative coverage for the Ukraine/Russia area",
+        "status": "wired",
+        "auth": "None (public RSS)",
+        "cadence": "Poll 30 min",
+        "license": "Public RSS feeds; links to publishers",
+        "url": "https://news.google.com/",
+        "note": (
+            "Aggregated war headlines for the live Ukraine/Russia area. Headlines are "
+            "leads, not confirmation; items from this one feed count once for tiering. "
+            "No point geometry, so the feed is region-scoped to the black_sea pack."
         ),
     },
     {
@@ -168,8 +186,10 @@ SOURCE_CATALOG = [
         "license": "Open research data",
         "url": "https://ioda.inetintel.cc.gatech.edu/",
         "note": (
-            "Country-level outage events have no point geometry. They are "
-            "AOI-scoped corroboration and are not plotted as point sensors."
+            "Country-level outage events have no point geometry. They are wired for "
+            "Iran, UAE, Oman, Ukraine, and Russia: Iran/UAE/Oman stay AOI-scoped, and "
+            "UKR/RUS are region-scoped to the black_sea (Ukraine/Russia) area. They are "
+            "not plotted as point sensors."
         ),
     },
     {
@@ -250,7 +270,8 @@ SOURCE_CATALOG = [
         "note": (
             "2026 override replaces ADS-B Exchange. Reference row for the daily "
             "GitHub archives and quotas; the live point API is wired separately "
-            "as adsb_lol_live for five fixed zones. Part 4 remains reference."
+            "as adsb_lol_live for seven fixed zones (Hormuz AOI, four radar "
+            "stations, Ukraine, and Black Sea). Part 4 remains reference."
         ),
     },
     {
@@ -265,10 +286,11 @@ SOURCE_CATALOG = [
         "license": "Non-commercial; verify OpenSky terms",
         "url": "https://opensky-network.org/",
         "note": (
-            "2026 ADS-B override. Live Part 7/8 flight connector over the PIR AOI and "
-            "radar station boxes; only possible military/government or emergency-squawk "
-            "contacts in the air become events. Aircraft on the ground are ignored "
-            "unless they declare an emergency. Part 4 platform slot remains reference."
+            "2026 ADS-B override. Live Part 7/8 flight connector over the PIR AOI, "
+            "radar station boxes, and one Ukraine/Black Sea box; only possible "
+            "military/government or emergency-squawk contacts in the air become events. "
+            "Aircraft on the ground are ignored unless they declare an emergency. "
+            "Part 4 platform slot remains reference."
         ),
     },
     {
@@ -284,9 +306,10 @@ SOURCE_CATALOG = [
         "url": "https://adsb.fi/",
         "note": (
             "2026 ADS-B override. Live Part 7/8 flight connector around the PIR AOI "
-            "(180 NM radius) and radar stations (100 NM radius); only contacts in the "
-            "air with the military/government database flag, military-style callsigns, "
-            "or emergency squawks/states become events. Personal non-commercial use "
+            "(180 NM radius), radar stations (100 NM radius), and Ukraine/Black Sea "
+            "zones (Odesa 250 NM and Black Sea 180 NM); only contacts in the air with "
+            "the military/government database flag, military-style callsigns, or "
+            "emergency squawks/states become events. Personal non-commercial use "
             "only. Part 4 platform slot remains reference."
         ),
     },
@@ -309,7 +332,7 @@ SOURCE_CATALOG = [
     {
         "id": "baro_pressure",
         "name": "Open-Meteo surface pressure (Part 7)",
-        "feed": "Hourly model surface pressure at AOI stations",
+        "feed": "15-minute model surface pressure at Hormuz and Ukraine/Russia stations",
         "category": "other",
         "role": "Barometric pressure proxy for acoustic/blast fusion",
         "status": "wired",
@@ -319,7 +342,9 @@ SOURCE_CATALOG = [
         "url": "https://open-meteo.com/en/docs",
         "note": (
             "Gridded model output, not a local barometer. Logged to proxy_observations "
-            "for Part 7 rolling-baseline pressure checks; a weather front suppresses the cue."
+            "for Part 7 rolling-baseline pressure checks at Hormuz stations and Kyiv, "
+            "Odesa, Kharkiv, Dnipro, Lviv, Sevastopol, Rostov-on-Don, Moscow, and "
+            "Saint Petersburg; a weather front suppresses the cue."
         ),
     },
     {
@@ -378,7 +403,7 @@ SOURCE_CATALOG = [
         "role": "Air order-of-battle proxy",
         "status": "wired",
         "auth": "Keyless; 500 requests/day, 1,000/day with free key",
-        "cadence": "Poll 30 min via fetch_with_guard; 5 fixed zones",
+        "cadence": "Poll 30 min via fetch_with_guard; 7 fixed zones",
         "license": "ODbL 1.0; attribution to adsb.lol required",
         "url": "https://adsb.lol/",
         "note": (
@@ -551,8 +576,10 @@ SOURCE_CATALOG = [
         "license": "Free non-commercial API; attribution required",
         "url": "https://open-meteo.com/en/docs/air-quality-api",
         "note": (
-            "Part 9 air-quality proxy at the PIR AOI ports and four radar "
-            "stations. Model/station-assimilated values, not a local sensor."
+            "Part 9 air-quality proxy at the PIR AOI ports, four radar stations, and "
+            "Ukraine/Russia points (Kyiv, Odesa, Kharkiv, Dnipro, Lviv, Sevastopol, "
+            "Rostov-on-Don, Moscow, Saint Petersburg). Model/station-assimilated "
+            "values, not a local sensor."
         ),
     },
     {
@@ -584,9 +611,9 @@ SOURCE_CATALOG = [
         "license": "Free non-commercial API; attribution required",
         "url": "https://open-meteo.com/en/docs",
         "note": (
-            "Part 9 lightning-activity proxy. Positive values within 50 km / "
-            "30 min suppress thermal, RF, radar, and outage alerts. Model output, "
-            "not NOAA GLM flash counts."
+            "Part 9 lightning-activity proxy at the same monitored points, including "
+            "Ukraine/Russia stations. Positive values within 50 km / 30 min suppress "
+            "thermal, RF, radar, and outage alerts. Model output, not NOAA GLM flash counts."
         ),
     },
     {
@@ -726,6 +753,7 @@ SOURCE_ROLES = {
     "usgs_quake": "direct_observation",
     "emsc_quake": "direct_observation",
     "gdelt_doc": "context_only",
+    "google_news_rss": "context_only",
     "ioda": "derived_measurement",
     "swpc_kp": "direct_observation",
     "nexrad_level2": "direct_observation",

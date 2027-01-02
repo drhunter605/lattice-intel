@@ -22,6 +22,15 @@ AOI_COUNTRIES = {
     "ARE": "United Arab Emirates",
     "OMN": "Oman",
 }
+# Live Ukraine/Russia area countries. These map to the black_sea region pack.
+LIVE_AREA_COUNTRIES = {
+    "UKR": "Ukraine",
+    "RUS": "Russia",
+}
+COUNTRY_NAMES = {**AOI_COUNTRIES, **LIVE_AREA_COUNTRIES}
+COUNTRY_REGION_IDS = {"UKR": "black_sea", "RUS": "black_sea"}
+COUNTRY_PROXY_POINTS = {"UKR": (50.45, 30.52), "RUS": (55.76, 37.62)}
+FETCH_CODES = list(AOI_COUNTRIES) + list(LIVE_AREA_COUNTRIES)
 
 
 def normalize_ioda_payload(
@@ -34,7 +43,8 @@ def normalize_ioda_payload(
     events: list[NormalizedEvent] = []
     seen: set[str] = set()
     for country_code, payload in payloads.items():
-        country_name = AOI_COUNTRIES.get(country_code, country_code)
+        country_name = COUNTRY_NAMES.get(country_code, country_code)
+        region_id = COUNTRY_REGION_IDS.get(country_code)
         for item in payload.get("data") or []:
             try:
                 location = str(item["location"])
@@ -85,6 +95,7 @@ def normalize_ioda_payload(
                         "duration_seconds": duration,
                         "method": method,
                         "start": start_ts,
+                        **({"region_id": region_id} if region_id else {}),
                     },
                 )
             )
@@ -100,11 +111,14 @@ def build_ioda_context_observations(
     """Build Part 9 availability-index readings from IODA events."""
     now = now or utcnow()
     bbox = PIR["bbox"]
-    lat = (float(bbox["south"]) + float(bbox["north"])) / 2.0
-    lon = (float(bbox["west"]) + float(bbox["east"])) / 2.0
+    aoi_lat = (float(bbox["south"]) + float(bbox["north"])) / 2.0
+    aoi_lon = (float(bbox["west"]) + float(bbox["east"])) / 2.0
     observations: list[dict[str, Any]] = []
     for code in codes:
-        country_name = AOI_COUNTRIES.get(code, code)
+        country_name = COUNTRY_NAMES.get(code, code)
+        region_id = COUNTRY_REGION_IDS.get(code)
+        lat, lon = COUNTRY_PROXY_POINTS.get(code, (aoi_lat, aoi_lon))
+        proxy_point = "capital reference point" if region_id else "AOI center"
         country_events = [
             event for event in events
             if str((event.raw or {}).get("country_code") or "") == code
@@ -133,9 +147,9 @@ def build_ioda_context_observations(
                     + (
                         f"{len(country_events)} reported event(s), max score {max_score:.0f}. "
                         if country_events
-                        else "no reported outage event in the AOI lookback. "
+                        else "no reported outage event in the lookback. "
                     )
-                    + "Country scope has no point geometry; the AOI center is a labelled proxy point."
+                    + f"Country scope has no point geometry; the {proxy_point} is a labelled proxy point."
                 ),
                 "raw": {
                     "country_code": code,
@@ -144,8 +158,9 @@ def build_ioda_context_observations(
                     "max_score": max_score,
                     "event_ids": [event.external_id for event in country_events[:10]],
                     "country_scope": True,
-                    "proxy_point": "AOI center",
+                    "proxy_point": proxy_point,
                     "note": "Country-level outage proxy; not a point fix.",
+                    **({"region_id": region_id} if region_id else {}),
                     "synthetic": False,
                 },
                 "synthetic": False,
@@ -159,7 +174,7 @@ def fetch_ioda(client: HttpClient, now: datetime | None = None) -> ConnectorResu
     since = now - timedelta(hours=PIR["lookback_hours"])
     payloads: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
-    for code in AOI_COUNTRIES:
+    for code in FETCH_CODES:
         params = {
             "from": int(since.timestamp()),
             "until": int(now.timestamp()),
@@ -183,7 +198,7 @@ def fetch_ioda(client: HttpClient, now: datetime | None = None) -> ConnectorResu
         return ConnectorResult(
             status="empty",
             message=(
-                "IODA reported no country-level outage event starting inside the AOI "
+                "IODA reported no country-level outage event starting inside the "
                 f"lookback.{suffix}"
             ),
             fetched=len(context_rows),
@@ -193,7 +208,7 @@ def fetch_ioda(client: HttpClient, now: datetime | None = None) -> ConnectorResu
     return ConnectorResult(
         status="ok",
         message=(
-            f"{len(events)} AOI-scoped outage signal(s) from IODA.{suffix}"
+            f"{len(events)} country-level outage signal(s) from IODA.{suffix}"
         ),
         events=events,
         fetched=len(events),

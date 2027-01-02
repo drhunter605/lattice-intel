@@ -66,7 +66,7 @@ Open-Meteo values are gridded model output, not a local barometer. It is used in
 
 ### Provider policies
 
-Part 7 adds two Part 6 REST policies (`emsc_quake`, `open_meteo_pressure`) and maps `swpc_dst` to the existing `swpc_kp` policy. Part 6 now has **26 provider policies**: **19 active REST** and **7 bulk/delta**. Twelve live connectors use the guard across 11 wired policy rows; the other 15 policy rows remain configuration for future adapters. OpenSky (8 requests / 1,800 s) and adsb.fi (10 requests / 1,800 s) poll the PIR AOI plus four radar station zones, five requests per cycle.
+Part 7 adds two Part 6 REST policies (`emsc_quake`, `open_meteo_pressure`) and maps `swpc_dst` to the existing `swpc_kp` policy. Part 6 now has **26 provider policies**: **19 active REST** and **7 bulk/delta**. Twelve live connectors use the guard across 11 wired policy rows; the other 15 policy rows remain configuration for future adapters. OpenSky (8 requests / 1,800 s) poll the PIR AOI, four radar station zones, and one Ukraine/Black Sea box (six requests per cycle). adsb.fi (10 requests / 1,800 s) polls the PIR AOI, four radar stations, and Ukraine/Black Sea zones (seven requests per cycle, 1.1 s spacing).
 
 ## Data schema
 
@@ -93,7 +93,7 @@ The **Part 7** tab shows the hero summary, gaps, mobile dashboard alerts with th
 ## Limits and honest gaps
 
 - **Local GNSS/ionospheric summary (IGS/EPOS) is a stub.** Live local RF anomaly readings have no wired free feed yet; SWPC Kp and Dst are global storm context only. Demo supplies synthetic local scintillation.
-- **OpenSky and adsb.fi are live flight connectors.** They report only contacts flagged as possible military/government (database flag or callsign heuristic) or emergency-squawk/emergency-state aircraft, over the PIR AOI and radar station zones. Aircraft on the ground are ignored unless they declare an emergency. The adsb.fi AOI zone uses a 180 NM radius to cover the AOI corners; radar station zones stay at 100 NM. A contact is a collection cue, not a confirmed diversion or mission.
+- **OpenSky and adsb.fi are live flight connectors.** They report only contacts flagged as possible military/government (database flag or callsign heuristic) or emergency-squawk/emergency-state aircraft, over the PIR AOI and radar station zones. Aircraft on the ground are ignored unless they declare an emergency. The adsb.fi AOI zone uses a 180 NM radius to cover the AOI corners; radar station zones stay at 100 NM. The live Ukraine/Russia area adds adsb.fi zones over Ukraine (Odesa, 250 NM) and the Black Sea (180 NM), plus an OpenSky Ukraine/Black Sea box. A contact is a collection cue, not a confirmed diversion or mission.
 - **No live AIS poll.** Maritime correlation reuses existing Part 3 AIS anomaly/track rows. These are empty in live mode until a free AIS track is stored; demo AIS is synthetic.
 - **Open-Meteo pressure is model output**, not a local barometer. Weather-front disconfirmation uses supplied wind speed and precipitation fields when present.
 - **GDELT has no point geometry.** A GDELT match is AOI-scoped and time-window only; it cannot establish a point location.

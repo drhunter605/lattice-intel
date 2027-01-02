@@ -159,10 +159,10 @@ def test_adsb_lol_uses_guard_and_flags_military_contact(monkeypatch):
     client = FakeClient()
     result = fetch_adsb_lol_flights(client, NOW)
     assert result.status == "ok"
-    assert len(client.calls) == 5
+    assert len(client.calls) == 7
     assert all(call[0] == "adsb_lol_live" for call in client.calls)
     assert all(call[3] == 1800 for call in client.calls)
-    assert result.fetched >= 5
+    assert result.fetched >= 14
     assert result.events
     assert all(event.source == "adsb_lol_live" for event in result.events)
     assert any("RCH999" in event.title for event in result.events)

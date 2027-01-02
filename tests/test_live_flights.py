@@ -73,13 +73,13 @@ def test_opensky_connector_filters_to_possible_military_or_emergency():
             opensky_state("abc123", "N12345", 56.6, 26.8, squawk="7700"),
         ],
     }
-    responses = [FakeResponse(200, payload)] + [FakeResponse(200, {"states": []}) for _ in range(4)]
+    responses = [FakeResponse(200, payload)] + [FakeResponse(200, {"states": []}) for _ in range(5)]
     client = FakeClient(responses)
     result = fetch_opensky_flights(client, NOW)
     assert result.status == "ok"
     assert result.fetched == 3
     assert len(result.events) == 2
-    assert len(client.calls) == 5
+    assert len(client.calls) == 6
     assert all(call[0] == "opensky" and call[3] == 1800 for call in client.calls)
     by_hex = {event.raw["icao24"]: event for event in result.events}
     assert by_hex["ae1111"].category == "air"
@@ -115,17 +115,19 @@ def test_adsbfi_connector_uses_db_flag_and_emergency_fields(monkeypatch):
         ],
     }
     responses = [FakeResponse(200, payload)] + [
-        FakeResponse(200, {"aircraft": []}) for _ in range(4)
+        FakeResponse(200, {"aircraft": []}) for _ in range(6)
     ]
     client = FakeClient(responses)
     result = fetch_adsbfi_flights(client, NOW)
     assert result.status == "ok"
     assert result.fetched == 3
     assert len(result.events) == 2
-    assert len(client.calls) == 5
+    assert len(client.calls) == 7
     assert all(call[0] == "adsb_fi" and call[3] == 1800 for call in client.calls)
-    assert "dist/180" in client.calls[0][1]
-    assert all("dist/100" in call[1] for call in client.calls[1:])
+    assert "lat/26.0000/lon/56.5000/dist/180" in client.calls[0][1]
+    assert all("dist/100" in call[1] for call in client.calls[1:5])
+    assert "lat/46.4800/lon/30.7200/dist/250" in client.calls[5][1]
+    assert "lat/43.8500/lon/34.5000/dist/180" in client.calls[6][1]
     by_hex = {event.raw["icao24"]: event for event in result.events}
     assert by_hex["ae2222"].raw["military_db"] is True
     assert by_hex["ae2222"].raw["military"] is True

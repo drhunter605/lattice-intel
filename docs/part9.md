@@ -41,7 +41,8 @@ All live providers use `HttpClient.fetch_with_guard(provider, url, params, ttl_s
 
 ## Monitored locations (7)
 
-- **PIR AOI:** Strait of Hormuz center (proxy point for country-scoped IODA rows), Bandar Abbas port/refinery, Ras Tanura refinery/port.
+- **PIR AOI:** Strait of Hormuz center (proxy point for country-scoped IODA rows for Iran, UAE, and Oman), Bandar Abbas port/refinery, Ras Tanura refinery/port.
+- **Ukraine/Russia live area:** Kyiv, Odesa, Kharkiv, Dnipro, Lviv, Sevastopol, Rostov-on-Don, Moscow, and Saint Petersburg (Open-Meteo air and lightning points; Kyiv and Moscow are the labelled proxy points for Ukraine and Russia IODA rows).
 - **CONUS range, port, and airfield sites:** KVBX Vandenberg SFB / Western Range, KAKQ Hampton Roads / Norfolk, KAMX South Florida / Homestead, KESX Nellis AFB / Nevada range.
 - **Satellites (5):** Sentinel-5P (TROPOMI context), NOAA-20 (VIIRS), Terra (MODIS), Aqua (MODIS), Landsat 9 (OLI-2/TIRS-2).
 
