@@ -29,6 +29,23 @@ ADSB_FI_AOI_RADIUS_NM = 180
 # adsb.fi allows 1 public request per second per IP. Failed 429 responses
 # count toward a temporary IP restriction, so zone requests are paced.
 ZONE_REQUEST_SPACING_SECONDS = 1.1
+# Live Ukraine/Russia area zones. Wide circles cover Ukraine and the Black Sea.
+LIVE_AREA_ZONES: list[dict[str, Any]] = [
+    {
+        "id": "ukraine",
+        "name": "Ukraine (Odesa / central)",
+        "lat": 46.48,
+        "lon": 30.72,
+        "dist": 250,
+    },
+    {
+        "id": "black_sea",
+        "name": "Black Sea",
+        "lat": 43.85,
+        "lon": 34.5,
+        "dist": 180,
+    },
+]
 
 
 def adsbfi_zones() -> list[dict[str, Any]]:
@@ -52,6 +69,16 @@ def adsbfi_zones() -> list[dict[str, Any]]:
                 "lat": round(float(station["lat"]), 4),
                 "lon": round(float(station["lon"]), 4),
                 "dist": ADSB_FI_RADIUS_NM,
+            }
+        )
+    for zone in LIVE_AREA_ZONES:
+        zones.append(
+            {
+                "id": str(zone["id"]),
+                "name": str(zone["name"]),
+                "lat": round(float(zone["lat"]), 4),
+                "lon": round(float(zone["lon"]), 4),
+                "dist": int(zone["dist"]),
             }
         )
     return zones

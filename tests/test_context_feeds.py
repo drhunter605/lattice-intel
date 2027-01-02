@@ -438,7 +438,10 @@ def test_norfolk_fire_rescue_calls_use_guard_and_proxy_point():
 
 
 def test_new_context_feeds_have_policies_and_catalog_rows():
-    assert len(PROVIDER_CONFIGS) == 44
+    assert len(PROVIDER_CONFIGS) == 45
+    assert validate_policy(get_provider_policy("google_news_rss"))[0]
+    assert SOURCE_BY_ID["google_news_rss"]["status"] == "wired"
+    assert SOURCE_BY_ID["google_news_rss"]["source_role"] == "context_only"
     for provider in LIVE_CONTEXT_SOURCES:
         assert validate_policy(get_provider_policy(provider))[0]
     for source_id in LIVE_CONTEXT_SOURCES:

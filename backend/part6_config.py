@@ -88,9 +88,14 @@ PROVIDERS: list[dict[str, object]] = [
         note="Article list. Retry-After and backoff are honored by the shared guard instead of a local retry loop.",
     ),
     _policy(
+        "google_news_rss", "Google News RSS", requests_per_window=6,
+        aliases=("google_news",),
+        note="Keyless RSS search for Ukraine/Russia war news. One request per cycle; poll at the 30-minute baseline.",
+    ),
+    _policy(
         "ioda", "Georgia Tech IODA", requests_per_window=12,
         aliases=("georgia_tech_ioda",),
-        note="Three AOI country requests per cycle plus bounded retries fit inside 12 requests per 1,800 seconds.",
+        note="Five country requests per cycle (Iran, UAE, Oman, Ukraine, Russia) plus bounded retries fit inside 12 requests per 1,800 seconds.",
     ),
     _policy(
         "swpc_kp", "NOAA SWPC Kp / Dst", requests_per_window=10,
@@ -105,7 +110,7 @@ PROVIDERS: list[dict[str, object]] = [
     _policy(
         "open_meteo_pressure", "Open-Meteo surface pressure", requests_per_window=10,
         aliases=("open_meteo",),
-        note="Part 7 barometric pressure proxy. Keyless 15-minute model pressure at AOI stations; poll at 30 minutes.",
+        note="Part 7 barometric pressure proxy. Keyless 15-minute model pressure at Hormuz and Ukraine/Russia stations; poll at 30 minutes.",
     ),
     _policy(
         "courtlistener", "CourtListener v4", requests_per_window=10,
@@ -119,15 +124,15 @@ PROVIDERS: list[dict[str, object]] = [
     _policy(
         "opensky", "OpenSky Network", requests_per_window=8,
         aliases=("opensky_network",),
-        note="Active REST rule: OpenSky states polling is set to 30 minutes. Wired in v0.8 over the PIR AOI plus four radar station boxes (5 requests per cycle; up to 240 credits/day under the 400 anonymous limit).",
+        note="Active REST rule: OpenSky states polling is set to 30 minutes. Wired in v0.8 over the PIR AOI, four radar station boxes, and one Ukraine/Black Sea box (6 requests per cycle; up to 288 credits/day under the 400 anonymous limit).",
     ),
     _policy(
         "adsb_fi", "adsb.fi", requests_per_window=10,
-        note="Active REST rule: adsb.fi is set to the 30-minute cadence. Wired in v0.8 for the PIR AOI plus four radar station zones (5 requests per cycle; keyless personal non-commercial use).",
+        note="Active REST rule: adsb.fi is set to the 30-minute cadence. Wired in v0.8 for the PIR AOI, four radar station zones, and Ukraine/Black Sea zones (7 requests per cycle, 1.1 s spacing; keyless personal non-commercial use).",
     ),
     _policy(
         "adsb_lol_live", "adsb.lol live point API", requests_per_window=10,
-        note="Live ADS-B point queries for the PIR AOI plus four radar zones (5 requests per cycle; keyless 500/day limit; ODbL 1.0 attribution).",
+        note="Live ADS-B point queries for the PIR AOI, four radar zones, and Ukraine/Black Sea zones (7 requests per cycle; keyless 500/day limit; ODbL 1.0 attribution).",
     ),
     _policy(
         "gdacs_rss", "GDACS RSS natural hazards", requests_per_window=6,

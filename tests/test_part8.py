@@ -184,7 +184,7 @@ def test_part8_rules_are_free_guarded_and_use_open_buckets():
         assert policy["interval_seconds"] >= 1800
         ok, detail = validate_policy(policy)
         assert ok, detail
-    assert len(PROVIDER_CONFIGS) == 44
+    assert len(PROVIDER_CONFIGS) == 45
     root = Path(__file__).resolve().parents[1] / "backend" / "connectors"
     for name in ("nexrad.py", "nws.py"):
         text = (root / name).read_text(encoding="utf-8")

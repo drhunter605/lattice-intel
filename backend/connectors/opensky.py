@@ -21,6 +21,17 @@ UTC = timezone.utc
 OPEN_SKY_ENDPOINT = "https://opensky-network.org/api/states/all"
 OPEN_SKY_URL = "https://opensky-network.org/"
 OPEN_SKY_STATION_BOX_DEG = 1.0
+# Live Ukraine/Russia area box: Ukraine, Black Sea, and the Sea of Azov.
+LIVE_AREA_ZONES: list[dict[str, Any]] = [
+    {
+        "id": "ukraine_black_sea",
+        "name": "Ukraine and Black Sea",
+        "lamin": 41.0,
+        "lomin": 27.0,
+        "lamax": 51.5,
+        "lomax": 42.5,
+    },
+]
 
 
 def opensky_zones() -> list[dict[str, Any]]:
@@ -48,6 +59,8 @@ def opensky_zones() -> list[dict[str, Any]]:
                 "lomax": lon + OPEN_SKY_STATION_BOX_DEG,
             }
         )
+    for zone in LIVE_AREA_ZONES:
+        zones.append(dict(zone))
     return zones
 
 

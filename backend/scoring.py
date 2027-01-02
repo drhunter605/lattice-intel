@@ -149,6 +149,15 @@ def _cluster_points(
     return clusters
 
 
+def _context_region_id(event: dict[str, Any]) -> str:
+    raw = event.get("raw")
+    if isinstance(raw, dict):
+        value = raw.get("region_id")
+        if isinstance(value, str) and value in REGION_BY_ID:
+            return value
+    return ""
+
+
 def _attach_context(
     clusters: list[list[dict[str, Any]]],
     context_events: list[dict[str, Any]],
@@ -163,10 +172,17 @@ def _attach_context(
         best_index = None
         best_gap = None
         for index, cluster in enumerate(clusters):
-            # AOI-scoped feeds describe the PIR AOI only. They must not
-            # corroborate point clusters outside the AOI (for example a
-            # CONUS radar-station flight contact).
-            if not any(
+            # AOI-scoped feeds describe the PIR AOI only, and region-scoped
+            # feeds describe one live area only. They must not corroborate
+            # point clusters in another area (for example a CONUS contact).
+            event_region = _context_region_id(event)
+            if event_region:
+                if not any(
+                    region_id_for_point(item.get("lat"), item.get("lon")) == event_region
+                    for item in cluster
+                ):
+                    continue
+            elif not any(
                 in_bbox(item.get("lat"), item.get("lon"), aoi.get("bbox"))
                 for item in cluster
             ):
@@ -383,8 +399,9 @@ def _make_context_alert(
     events: list[dict[str, Any]],
     now: datetime,
     aoi: dict[str, Any],
+    region_id: str | None = None,
 ) -> dict[str, Any]:
-    """Group leftover AOI-scoped items from one feed as an unconfirmed signal.
+    """Group leftover region- or AOI-scoped items from one feed as a signal.
 
     News and outage feeds have no point geometry here. They cannot form a
     spatial cluster on their own, but hiding them would make the live raw feed
@@ -394,7 +411,10 @@ def _make_context_alert(
     category = events[0]["category"]
     source = events[0]["source"]
     label = source_name(source)
-    weight = _category_weight(category, aoi)
+    region = REGION_BY_ID.get(region_id) if region_id else None
+    effective_aoi = region or aoi
+    area_name = str(effective_aoi.get("aoi_name") or effective_aoi.get("name") or "")
+    weight = _category_weight(category, effective_aoi)
     newest_age = max(
         0.0, (now - max(event["observed_at"] for event in events)).total_seconds()
     )
@@ -408,13 +428,39 @@ def _make_context_alert(
         recency = 0
     score = min(100, weight + recency)
     count = len(events)
-    if category == "news":
+    if region:
+        if category == "news":
+            title = f"{label} wire activity — {count} item(s) in {area_name}"
+            summary = (
+                f"Single-feed, region-scoped wire activity: {count} {label} item(s) in "
+                f"{area_name} in the lookback. No point anchor meets the spatial rule and "
+                "no second feed corroborates yet. Raw items are not confirmed events."
+            )
+        elif category == "outage":
+            title = f"{label} outage signals — {count} item(s) in {area_name}"
+            summary = (
+                f"Single-feed, region-scoped outage activity: {count} {label} signal(s) in "
+                f"{area_name} in the lookback. Country-level scope has no point geometry and "
+                "no second feed corroborates yet."
+            )
+        else:
+            title = f"{label} activity — {count} item(s) in {area_name}"
+            summary = (
+                f"Single-feed, region-scoped activity: {count} {label} item(s) in "
+                f"{area_name} in the lookback. No point anchor meets the spatial rule and "
+                "no second feed corroborates yet."
+            )
+        scope_phrase = f"region-scoped ({area_name})"
+        location_name = f"{label} · {area_name}"
+    elif category == "news":
         title = f"{label} wire activity — {count} AOI-scoped item{'s' if count != 1 else ''}"
         summary = (
             f"Single-feed, AOI-scoped wire activity: {count} {label} item(s) in the "
             "lookback. No point anchor meets the spatial rule and no second feed "
             "corroborates yet. Raw items are not confirmed events."
         )
+        scope_phrase = "AOI-scoped"
+        location_name = f"{label} · AOI-scoped"
     elif category == "outage":
         title = f"{label} outage signals — {count} AOI-scoped item{'s' if count != 1 else ''}"
         summary = (
@@ -422,16 +468,20 @@ def _make_context_alert(
             "lookback. Country-level scope has no point geometry and no second feed "
             "corroborates yet."
         )
+        scope_phrase = "AOI-scoped"
+        location_name = f"{label} · AOI-scoped"
     else:
         title = f"{label} activity — {count} AOI-scoped item{'s' if count != 1 else ''}"
         summary = (
             f"Single-feed, AOI-scoped activity: {count} {label} item(s) in the lookback. "
             "No point anchor meets the spatial rule and no second feed corroborates yet."
         )
+        scope_phrase = "AOI-scoped"
+        location_name = f"{label} · AOI-scoped"
     rationale = [
         (
-            f"Single source type ({category}). The signal is AOI-scoped and has no point "
-            "geometry, so it cannot form a spatial cluster on its own."
+            f"Single source type ({category}). The signal is {scope_phrase} and has no "
+            "point geometry, so it cannot form a spatial cluster on its own."
         ),
         (
             f"{count} raw item(s) from {label} are stored. Repeated items from one feed "
@@ -455,8 +505,8 @@ def _make_context_alert(
         "summary": summary,
         "lat": None,
         "lon": None,
-        "region_id": _aoi_region_id(aoi),
-        "location_name": f"{label} · AOI-scoped",
+        "region_id": region_id if region is not None else _aoi_region_id(aoi),
+        "location_name": location_name,
         "primary_category": category,
         "categories": [category],
         "sources": [source],
@@ -473,8 +523,8 @@ def _make_context_alert(
         },
         "window_start": to_iso(window_start),
         "window_end": to_iso(window_end),
-        "radius_km": aoi["radius_km"],
-        "window_hours": aoi["window_hours"],
+        "radius_km": effective_aoi["radius_km"],
+        "window_hours": effective_aoi["window_hours"],
         "newest_age_seconds": int(newest_age),
     }
 
@@ -615,13 +665,14 @@ def build_alerts_from_events(
     attached_ids = {
         event["id"] for group in attached.values() for event in group
     }
-    leftover_by_source: dict[str, list[dict[str, Any]]] = {}
+    leftover_by_group: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for event in context_events:
         if event["id"] in attached_ids:
             continue
-        leftover_by_source.setdefault(event["source"], []).append(event)
-    for group in leftover_by_source.values():
-        alerts.append(_make_context_alert(group, now, aoi))
+        group_key = (event["source"], _context_region_id(event))
+        leftover_by_group.setdefault(group_key, []).append(event)
+    for (_, region_id), group in leftover_by_group.items():
+        alerts.append(_make_context_alert(group, now, aoi, region_id=region_id or None))
     alerts.sort(
         key=lambda alert: (
             1 if alert["tier"] == "multi-source" else 0,

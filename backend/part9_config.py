@@ -32,7 +32,8 @@ AOI_CENTER = {
     "lon": (float(PIR["bbox"]["west"]) + float(PIR["bbox"]["east"])) / 2.0,
 }
 
-# Monitored points: PIR AOI ports/refineries plus the four Part 8 CONUS stations.
+# Monitored points: PIR AOI ports/refineries, the four Part 8 CONUS stations,
+# and the live Ukraine/Russia area stations.
 MONITORED_LOCATIONS: list[dict[str, object]] = [
     {
         "id": "AOI_HORMUZ",
@@ -89,6 +90,78 @@ MONITORED_LOCATIONS: list[dict[str, object]] = [
         "lon": -115.2352,
         "kind": "test_range",
         "purpose": "Test and training range",
+    },
+    {
+        "id": "KYIV",
+        "name": "Kyiv",
+        "lat": 50.45,
+        "lon": 30.52,
+        "kind": "city",
+        "purpose": "Ukraine capital and air-quality/lightning proxy station",
+    },
+    {
+        "id": "ODESA",
+        "name": "Odesa",
+        "lat": 46.48,
+        "lon": 30.72,
+        "kind": "port_city",
+        "purpose": "Black Sea port city and air-quality/lightning proxy station",
+    },
+    {
+        "id": "KHARKIV",
+        "name": "Kharkiv",
+        "lat": 49.99,
+        "lon": 36.23,
+        "kind": "city",
+        "purpose": "Eastern Ukraine city and air-quality/lightning proxy station",
+    },
+    {
+        "id": "DNIPRO",
+        "name": "Dnipro",
+        "lat": 48.46,
+        "lon": 35.04,
+        "kind": "city",
+        "purpose": "Central Ukraine city and air-quality/lightning proxy station",
+    },
+    {
+        "id": "LVIV",
+        "name": "Lviv",
+        "lat": 49.84,
+        "lon": 24.03,
+        "kind": "city",
+        "purpose": "Western Ukraine city and air-quality/lightning proxy station",
+    },
+    {
+        "id": "SEVASTOPOL",
+        "name": "Sevastopol",
+        "lat": 44.62,
+        "lon": 33.52,
+        "kind": "port_city",
+        "purpose": "Crimea Black Sea port and air-quality/lightning proxy station",
+    },
+    {
+        "id": "ROSTOV",
+        "name": "Rostov-on-Don",
+        "lat": 47.24,
+        "lon": 39.71,
+        "kind": "city",
+        "purpose": "Western Russia city and air-quality/lightning proxy station",
+    },
+    {
+        "id": "MOSCOW",
+        "name": "Moscow",
+        "lat": 55.76,
+        "lon": 37.62,
+        "kind": "capital",
+        "purpose": "Russia capital and air-quality/lightning proxy station",
+    },
+    {
+        "id": "SAINT_PETERSBURG",
+        "name": "Saint Petersburg",
+        "lat": 59.94,
+        "lon": 30.3,
+        "kind": "city",
+        "purpose": "Western Russia city and air-quality/lightning proxy station",
     },
 ]
 LOCATION_BY_ID = {str(row["id"]): row for row in MONITORED_LOCATIONS}
@@ -229,7 +302,8 @@ MODULES: list[dict[str, object]] = [
         "domains": ["outage"],
         "question": "Is there a sudden regional outage or routing drop without a normal explanation?",
         "rule": (
-            "Poll Georgia Tech IODA country-level outage summaries for Iran, the UAE, and Oman. "
+            "Poll Georgia Tech IODA country-level outage summaries for Iran, the UAE, Oman, "
+            "Ukraine, and Russia. "
             "Log an availability index to context_observations and flag readings more than "
             "2.5 sigma below the rolling 30-day baseline (static threshold before 14 days)."
         ),
@@ -293,7 +367,7 @@ MODULES: list[dict[str, object]] = [
         "question": "Is there a persistent pollution spike or sudden drop near industry, ports, or refineries?",
         "rule": (
             "Poll the keyless Open-Meteo air-quality API for PM2.5, NO2, and SO2 at the PIR AOI "
-            "ports and refineries plus the four radar stations. Flag persistent spikes or drops "
+            "ports and refineries, the four radar stations, and Ukraine/Russia stations. Flag persistent spikes or drops "
             "more than 2.5 sigma from the rolling 30-day baseline (static threshold before 14 days)."
         ),
         "sources": ["open_meteo_air", "openaq", "airnow", "sentinel5p_tropomi", "demo_synthetic"],
